@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { VastAiProvider } from "./services/provider/VastAiProvider";
 import "./App.css";
@@ -7,10 +7,27 @@ function App() {
   const [token, setToken] = useState("");
   const [status, setStatus] = useState<"idle" | "initializing" | "connected">("idle");
   const [msg, setMsg] = useState("");
+  const [dbStatus, setDbStatus] = useState("");
+
+  useEffect(() => {
+    // Only call tauri API if running within Tauri window wrapper
+    if (window.__TAURI_INTERNALS__) {
+      invoke<string>("init_db").then(setDbStatus).catch(console.error);
+    } else {
+       setDbStatus("Running in browser mode. Tauri IPC disabled.");
+    }
+  }, []);
 
   const handleInitialize = async () => {
     if (!token) return;
     setStatus("initializing");
+
+    if (!window.__TAURI_INTERNALS__) {
+       setMsg("Cannot initialize mesh in browser mode. Run via Tauri client.");
+       setStatus("idle");
+       return;
+    }
+
     try {
       const provider = new VastAiProvider(token);
       setMsg("Evaluating Vast.ai marketplace...");
@@ -22,7 +39,6 @@ function App() {
            topMachine = marketData.offers[0].machine_id.toString();
         }
       } catch (e) {
-         // Gracefully handle fake tokens for testing the UI flow
          console.log("Using mock machine id due to invalid real token");
       }
 
@@ -35,12 +51,12 @@ function App() {
             image: "ubuntu:latest"
          });
          instanceIp = instance.ip;
-         setMsg(`Instance deployed: ${instance.id}. Initiating ECDH...`);
+         setMsg(`Instance deployed: ${instance.id}. Initiating ECDH on ${instanceIp}...`);
       } catch (e) {
-         setMsg(`Instance deployed via fallback. Initiating ECDH...`);
+         setMsg(`Instance deployed via fallback. Initiating ECDH on ${instanceIp}...`);
       }
 
-      const response = await invoke<string>("execute_handshake", { token: "token", ip: instanceIp });
+      const response = await invoke<string>("execute_handshake", { token, ip: instanceIp });
       setMsg(`Mesh Connected: ${response}`);
       setStatus("connected");
     } catch (e: any) {
@@ -64,6 +80,10 @@ function App() {
             Zero-Knowledge Ephemeral Mesh
           </p>
         </div>
+
+        {dbStatus && (
+            <p className="text-[10px] text-green-500 font-mono text-center mb-4">{dbStatus}</p>
+        )}
 
         <div className="bg-[#111624] p-8 rounded-2xl border border-gray-800 shadow-2xl transition-all duration-300 ring-1 ring-white/5">
           {status === "idle" ? (
@@ -119,6 +139,12 @@ function App() {
       </div>
     </div>
   );
+}
+
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__: any;
+  }
 }
 
 export default App;
