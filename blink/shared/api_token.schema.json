@@ -1,0 +1,21 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ApiProviderToken",
+  "type": "object",
+  "properties": {
+    "provider": {
+      "type": "string",
+      "enum": ["vast", "runpod"],
+      "description": "The target cloud vendor"
+    },
+    "instance_id": {
+      "type": "string",
+      "description": "The unique ID of the instance to terminate on kill-switch"
+    },
+    "api_key": {
+      "type": "string",
+      "description": "The secret API key for the cloud provider"
+    }
+  },
+  "required": ["provider", "instance_id", "api_key"]
+}

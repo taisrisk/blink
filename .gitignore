@@ -1,0 +1,12 @@
+# Rust
+/blink/blink-daemon/target
+
+# Node/Tauri
+/blink/blink-desktop/node_modules
+/blink/blink-desktop/dist
+/blink/blink-desktop/dist-ssr
+/blink/blink-desktop/*.local
+/blink/blink-desktop/src-tauri/target
+
+# General
+.DS_Store
