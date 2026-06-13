@@ -1,12 +1,14 @@
 # Rust
-/blink/blink-daemon/target
+target/
+**/*/target/
+Cargo.lock
 
-# Node/Tauri
-/blink/blink-desktop/node_modules
-/blink/blink-desktop/dist
-/blink/blink-desktop/dist-ssr
-/blink/blink-desktop/*.local
-/blink/blink-desktop/src-tauri/target
+# Node
+node_modules/
+**/node_modules/
+dist/
+dist-ssr/
+package-lock.json
 
-# General
+# MacOS
 .DS_Store
