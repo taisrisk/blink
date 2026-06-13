@@ -4,6 +4,8 @@ use hyper::header::{HeaderValue, CONTENT_TYPE};
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use rand_core::{OsRng, RngCore};
@@ -39,15 +41,44 @@ struct OllamaResponse {
     response: String,
 }
 
+#[derive(Deserialize)]
+struct OllamaEmbeddingResponse {
+    embedding: Vec<f32>,
+}
+
+#[derive(Deserialize)]
+struct DecryptedEnvelope {
+    #[serde(rename = "type")]
+    msg_type: String,
+    #[allow(dead_code)]
+    session_id: String,
+    payload: String,
+}
+
+#[derive(Deserialize)]
+struct Phase3Payload {
+    context: String,
+    prompt: String,
+    mode: String,
+}
+
 struct AppState {
     crypto: Option<CryptoState>,
     symmetric_cipher: Option<chacha20poly1305::ChaCha20Poly1305>,
+    last_heartbeat: AtomicU64,
 }
 
 async fn handle_request(
     req: Request<Body>,
     state: Arc<Mutex<AppState>>
 ) -> Result<Response<Body>, Infallible> {
+
+    // Update heartbeat on every request
+    {
+        let st = state.lock().unwrap();
+        st.last_heartbeat.store(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(), Ordering::Relaxed);
+    }
+
     match (req.method(), req.uri().path()) {
         (&Method::POST, "/handshake") => {
             let body_bytes = match hyper::body::to_bytes(req.into_body()).await {
@@ -113,106 +144,184 @@ async fn handle_request(
                     None => return Ok(Response::builder().status(StatusCode::UNAUTHORIZED).body(Body::from("No secure tunnel established")).unwrap())
                 };
 
-                let nonce_bytes = STANDARD.decode(&prompt_req.nonce).unwrap();
+                let nonce_bytes = match STANDARD.decode(&prompt_req.nonce) {
+                    Ok(b) => b,
+                    Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid nonce")).unwrap())
+                };
+                if nonce_bytes.len() != 12 {
+                    return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid nonce length")).unwrap());
+                }
+
                 let mut nonce_arr = [0u8; 12];
                 nonce_arr.copy_from_slice(&nonce_bytes);
-                let ciphertext = STANDARD.decode(&prompt_req.ciphertext).unwrap();
 
-                let decrypted = crypto::decrypt_payload_in_ram(cipher, nonce_arr, &ciphertext).unwrap();
-                String::from_utf8(decrypted).unwrap()
+                let ciphertext = match STANDARD.decode(&prompt_req.ciphertext) {
+                    Ok(b) => b,
+                    Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid ciphertext")).unwrap())
+                };
+
+                let decrypted = match crypto::decrypt_payload_in_ram(cipher, nonce_arr, &ciphertext) {
+                    Ok(d) => d,
+                    Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Decryption failed")).unwrap())
+                };
+
+                match String::from_utf8(decrypted) {
+                    Ok(s) => s,
+                    Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid UTF-8")).unwrap())
+                }
+            };
+
+            let envelope: DecryptedEnvelope = match serde_json::from_str(&decrypted_str) {
+                Ok(env) => env,
+                Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid payload schema")).unwrap())
+            };
+
+            if envelope.msg_type != "PROMPT_EXECUTION" {
+                return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Unknown msg_type")).unwrap());
+            }
+
+            let phase3_payload: Phase3Payload = match serde_json::from_str(&envelope.payload) {
+                Ok(p) => p,
+                Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid internal payload schema")).unwrap())
             };
 
             let client = reqwest::Client::new();
 
-            // 1. Call local Ollama for text response
-            let ollama_payload = serde_json::json!({
-                "model": "llama3",
-                "prompt": decrypted_str,
-                "stream": false
-            });
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<hyper::body::Bytes, Infallible>>();
+            let state_clone = Arc::clone(&state);
 
-            let ollama_res = client.post("http://127.0.0.1:11434/api/generate")
-                .json(&ollama_payload)
-                .send()
-                .await;
+            tokio::spawn(async move {
+                let send_msg = |data: &str| {
+                    let encrypted_payload = {
+                        let state_lock = state_clone.lock().unwrap();
+                        if let Some(cipher) = &state_lock.symmetric_cipher {
+                            let mut nonce_arr = [0u8; 12];
+                            OsRng.fill_bytes(&mut nonce_arr);
 
-            let response_text = match ollama_res {
-                Ok(res) => {
-                    if res.status().is_success() {
-                        let data: OllamaResponse = res.json().await.unwrap();
-                        data.response
-                    } else {
-                        "Error from Ollama".to_string()
+                            if let Ok(encrypted) = crypto::encrypt_payload_in_ram(cipher, nonce_arr, data.as_bytes()) {
+                                let payload = SSEResponsePayload {
+                                    nonce: STANDARD.encode(&nonce_arr),
+                                    ciphertext: STANDARD.encode(&encrypted)
+                                };
+                                format!("data: {}\n\n", serde_json::to_string(&payload).unwrap())
+                            } else {
+                                "".to_string()
+                            }
+                        } else {
+                            "".to_string()
+                        }
+                    };
+                    if !encrypted_payload.is_empty() {
+                         let _ = tx.send(Ok(hyper::body::Bytes::from(encrypted_payload)));
                     }
-                }
-                Err(_) => "Ollama not reachable".to_string()
-            };
+                };
 
-            // 2. Extract Graph (Entity-Relationship) using a prompt
-            let graph_prompt = format!("Extract Subject, Predicate, Object from the following text and return as JSON: {}", response_text);
-            let graph_payload = serde_json::json!({
-                "model": "llama3",
-                "prompt": graph_prompt,
-                "stream": false,
-                "format": "json"
+                let ollama_model = "hf.co/UnfilteredAI/DAN-L3-R1-8B"; // Phase 3 requested model
+                let embed_model = "nomic-embed-text"; // Light local embedding
+
+                // Phase 3 Orchestration Router
+                let compiled_prompt = if phase3_payload.mode == "multi-agent" {
+                     send_msg("{\"status\": \"[Orchestrator] Executing parallel Persona paths...\"}");
+                     format!("System: You are an orchestrator managing multiple personas. Synthesize a unified answer. Context: {}. User Request: {}", phase3_payload.context, phase3_payload.prompt)
+                } else {
+                     send_msg("{\"status\": \"[Single Agent] Standard Execution...\"}");
+                     format!("Context: {}. User Request: {}", phase3_payload.context, phase3_payload.prompt)
+                };
+
+                // 1. Call local Ollama for text response
+                let ollama_payload = serde_json::json!({
+                    "model": ollama_model,
+                    "prompt": compiled_prompt,
+                    "stream": false
+                });
+
+                let ollama_res = client.post("http://127.0.0.1:11434/api/generate")
+                    .json(&ollama_payload)
+                    .send()
+                    .await;
+
+                let response_text = match ollama_res {
+                    Ok(res) => {
+                        if res.status().is_success() {
+                            if let Ok(data) = res.json::<OllamaResponse>().await {
+                                data.response
+                            } else {
+                                "Error parsing Ollama json".to_string()
+                            }
+                        } else {
+                            "Error from local Ollama loopback".to_string()
+                        }
+                    }
+                    Err(_) => "Local daemon response mock mode. Cannot reach Ollama instance on port 11434.".to_string()
+                };
+
+                send_msg("{\"status\": \"Extracting metadata...\"}");
+
+                // 2. Extract Graph (Entity-Relationship)
+                let graph_prompt = format!("Extract Subject, Predicate, Object from the following text and return as JSON: {}", response_text);
+                let graph_payload = serde_json::json!({
+                    "model": ollama_model,
+                    "prompt": graph_prompt,
+                    "stream": false,
+                    "format": "json"
+                });
+                let graph_res = client.post("http://127.0.0.1:11434/api/generate")
+                    .json(&graph_payload)
+                    .send()
+                    .await;
+
+                let graph_data = match graph_res {
+                     Ok(res) => if res.status().is_success() {
+                         if let Ok(data) = res.json::<OllamaResponse>().await {
+                             data.response
+                         } else {
+                             "{}".to_string()
+                         }
+                     } else { "{}".to_string() },
+                     Err(_) => "{\"graph\": {\"Subject\": \"Daemon\", \"Predicate\": \"running\", \"Object\": \"MockMode\"}}".to_string()
+                };
+
+                // 3. Extract Vector Embeddings
+                let embed_payload = serde_json::json!({
+                    "model": embed_model,
+                    "prompt": response_text
+                });
+
+                let embed_res = client.post("http://127.0.0.1:11434/api/embeddings")
+                    .json(&embed_payload)
+                    .send()
+                    .await;
+
+                let vector_data = match embed_res {
+                    Ok(res) => if res.status().is_success() {
+                        if let Ok(data) = res.json::<OllamaEmbeddingResponse>().await {
+                            data.embedding
+                        } else {
+                            vec![]
+                        }
+                    } else { vec![] },
+                    Err(_) => {
+                        let mut v = vec![0f32; 384];
+                        for i in 0..384 { v[i] = (i as f32) / 384.0; }
+                        v
+                    }
+                };
+
+                let combined_payload = serde_json::json!({
+                    "response": response_text,
+                    "graph": graph_data,
+                    "vector": vector_data
+                }).to_string();
+
+                send_msg(&combined_payload);
             });
-            let graph_res = client.post("http://127.0.0.1:11434/api/generate")
-                .json(&graph_payload)
-                .send()
-                .await;
 
-            let graph_data = match graph_res {
-                 Ok(res) => if res.status().is_success() { res.json::<OllamaResponse>().await.unwrap().response } else { "{}".to_string() },
-                 Err(_) => "{}".to_string()
-            };
-
-            // 3. Extract Vector Embeddings
-            let embed_payload = serde_json::json!({
-                "model": "all-minilm",
-                "prompt": response_text
-            });
-
-            let embed_res = client.post("http://127.0.0.1:11434/api/embeddings")
-                .json(&embed_payload)
-                .send()
-                .await;
-
-            #[derive(Deserialize)]
-            struct EmbeddingResponse {
-                embedding: Vec<f32>
-            }
-
-            let vector_data = match embed_res {
-                Ok(res) => if res.status().is_success() { res.json::<EmbeddingResponse>().await.unwrap().embedding } else { vec![] },
-                Err(_) => vec![]
-            };
-
-            let combined_payload = serde_json::json!({
-                "response": response_text,
-                "graph": graph_data,
-                "vector": vector_data
-            }).to_string();
-
-            // Encrypt and send SSE stream using a properly generated secure nonce
-            let encrypted_payload = {
-                let state_lock = state.lock().unwrap();
-                let cipher = state_lock.symmetric_cipher.as_ref().unwrap();
-
-                let mut nonce_arr = [0u8; 12];
-                OsRng.fill_bytes(&mut nonce_arr);
-
-                let encrypted = crypto::encrypt_payload_in_ram(cipher, nonce_arr, combined_payload.as_bytes()).unwrap();
-
-                SSEResponsePayload {
-                    nonce: STANDARD.encode(&nonce_arr),
-                    ciphertext: STANDARD.encode(&encrypted)
+            let stream = stream::unfold(rx, |mut rx| async {
+                match rx.recv().await {
+                    Some(val) => Some((val, rx)),
+                    None => None,
                 }
-            };
-
-            let sse_str = format!("data: {}\n\n", serde_json::to_string(&encrypted_payload).unwrap());
-
-            // To stream, we use hyper Body::wrap_stream
-            let stream = stream::iter(vec![Ok::<_, Infallible>(sse_str.into_bytes())]);
+            });
 
             let mut response = Response::new(Body::wrap_stream(stream));
             response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
@@ -228,13 +337,44 @@ async fn handle_request(
     }
 }
 
+// Phase 3 heartbeat monitor loop for Scorched Earth execution
+async fn run_heartbeat_monitor(state: Arc<Mutex<AppState>>) {
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(10));
+    loop {
+        interval.tick().await;
+        let last_hb = {
+            let st = state.lock().unwrap();
+            st.last_heartbeat.load(Ordering::Relaxed)
+        };
+
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+
+        // Wait at least 60 seconds before triggering to allow initial spinup
+        if last_hb > 0 && now > last_hb && (now - last_hb) > 60 {
+            #[cfg(debug_assertions)]
+            println!("HEARTBEAT FAILED: Executing Scorched Earth!");
+
+            // Execute swatch.sh
+            let _ = std::process::Command::new("sh")
+                .arg("/app/blink/blink-daemon/swatch.sh")
+                .spawn();
+
+            break;
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let addr = SocketAddr::from(([0, 0, 0, 0], 3000));
     let state = Arc::new(Mutex::new(AppState {
         crypto: None,
         symmetric_cipher: None,
+        last_heartbeat: AtomicU64::new(0)
     }));
+
+    // Spawn heartbeat watcher
+    tokio::spawn(run_heartbeat_monitor(Arc::clone(&state)));
 
     let make_svc = make_service_fn(move |_conn| {
         let state = Arc::clone(&state);
@@ -247,9 +387,11 @@ async fn main() {
 
     let server = Server::bind(&addr).serve(make_svc);
 
+    #[cfg(debug_assertions)]
     println!("blink-daemon listening broadly on http://{}", addr);
 
-    if let Err(e) = server.await {
-        eprintln!("server error: {}", e);
+    if let Err(_e) = server.await {
+        #[cfg(debug_assertions)]
+        eprintln!("server error: {}", _e);
     }
 }

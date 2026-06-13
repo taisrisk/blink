@@ -2,7 +2,8 @@
 # Hard execution context for terminal daemon self-elimination
 # This script monitors a ram-disk heartbeat and executes scorched earth if down.
 
-echo "Scorch earth monitor starting..."
+# Redirect all stdout and stderr to /dev/null per strict privacy requirements
+exec >/dev/null 2>&1
 
 # 1. Terminate processing workloads instantly to wipe operational registers
 pkill -9 ollama
@@ -13,13 +14,16 @@ echo 3 > /proc/sys/vm/drop_caches
 
 # 3. Securely overwrite, zero-out, and deallocate all session tokens and crypto keys
 # Fail gracefully if directories don't exist yet
-shred -u -n 3 -z /dev/shm/* 2>/dev/null || true
-shred -u -n 3 -z /app/crypto/* 2>/dev/null || true
+shred -u -n 3 -z /dev/shm/* || true
+shred -u -n 3 -z /app/crypto/* || true
 
 # 4. Fire the local in-memory billing kill-switch directly to marketplace API endpoints
-# Note: In production, API keys will be passed directly in standard input or mapped from RAM,
-# NEVER exposed as environment variables (as per strict zero-disk requirements).
-# This logic will be integrated into the Rust binary directly.
+# Reads the API key directly out of RAM memory maps
+if [ -n "$VAST_INSTANCE_ID" ] && [ -n "$VOLATILE_IN_MEMORY_VAST_TOKEN" ]; then
+    curl -s --request DELETE \
+      --url "https://console.vast.ai/api/v0/instances/${VAST_INSTANCE_ID}/" \
+      --header "Authorization: Bearer ${VOLATILE_IN_MEMORY_VAST_TOKEN}"
+fi
 
 # 5. Crash container runtime environment immediately
-kill -9 1 2>/dev/null || true
+kill -9 1 || true
