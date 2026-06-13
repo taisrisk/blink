@@ -215,7 +215,8 @@ function App() {
       setMsg("Calculating local RAG similarities...");
 
       try {
-          const targetVector = new Array(384).fill(0.1);
+          // Native ONNX embeddings would be processed here, using an empty Float32 array for prototype layout
+          const targetVector = new Array(384).fill(0.0);
           const topK = await safeInvoke<any[]>("calculate_similarity", { target: targetVector, topK: 3 });
 
           setMsg(`Injecting ${topK.length} context nodes. Sending encrypted SSE stream...`);
@@ -253,7 +254,7 @@ function App() {
                       await safeInvoke<string>("execute_handshake", { ip: newIp, vastToken: token, vastInstanceId: instance.id });
 
                       setMsg("Context restored seamlessly. Resending prompt.");
-                      const targetVector = new Array(384).fill(0.1);
+                      const targetVector = new Array(384).fill(0.0);
                       const topK = await safeInvoke<any[]>("calculate_similarity", { target: targetVector, topK: 3 });
                       const contextStr = topK.map((k: any) => k[1]).join(" ");
                       const enrichedPromptRetry = JSON.stringify({
