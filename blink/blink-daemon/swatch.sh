@@ -17,12 +17,9 @@ shred -u -n 3 -z /dev/shm/* 2>/dev/null || true
 shred -u -n 3 -z /app/crypto/* 2>/dev/null || true
 
 # 4. Fire the local in-memory billing kill-switch directly to marketplace API endpoints
-# Reads the API key directly out of RAM memory maps (Mocked in script but requires ENV var setup dynamically)
-if [ -n "$VAST_INSTANCE_ID" ] && [ -n "$VOLATILE_IN_MEMORY_VAST_TOKEN" ]; then
-    curl -s --request DELETE \
-      --url "https://console.vast.ai/api/v0/instances/${VAST_INSTANCE_ID}/" \
-      --header "Authorization: Bearer ${VOLATILE_IN_MEMORY_VAST_TOKEN}"
-fi
+# Note: In production, API keys will be passed directly in standard input or mapped from RAM,
+# NEVER exposed as environment variables (as per strict zero-disk requirements).
+# This logic will be integrated into the Rust binary directly.
 
 # 5. Crash container runtime environment immediately
 kill -9 1 2>/dev/null || true
