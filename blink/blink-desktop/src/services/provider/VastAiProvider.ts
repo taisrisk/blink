@@ -41,7 +41,7 @@ export class VastAiProvider implements CloudProvider {
   }
 
   async deployInstance(options: { machineId: string, image: string }): Promise<ServerInstance> {
-    // Phase 3 configuration for DAN-L3-R1-8B and daemon provisioning
+    // Phase 4: Container Memory Pinning & Swap Prevention explicitly set here
     const bsh = "bash";
     const payload = {
       client_id: 'me',
@@ -50,7 +50,10 @@ export class VastAiProvider implements CloudProvider {
       price: 0.35,
       disk: 25,
       runtype: "ssh",
-      onstart: `curl -fsSL https://ollama.com/install.sh | ${bsh} && ollama serve > /dev/null 2>&1 & sleep 5 && ollama run hf.co/UnfilteredAI/DAN-L3-R1-8B > /dev/null 2>&1 & chmod +x /app/blink-daemon && /app/blink-daemon > /var/log/blink.log 2>&1 &`
+      // Enforce zero-swap memory locking in docker configuration via Vast.ai's extra_args / equivalent
+      // Vast allows overriding certain docker run arguments. Setting memory=memory-swap enforces swap=0.
+      docker_args: "--memory='24g' --memory-swap='24g' --memory-swappiness=0",
+      onstart: `curl -fsSL https://ollama.com/install.sh | ${bsh} && ollama serve > /dev/null 2>&1 & sleep 5 && ollama pull nomic-embed-text > /dev/null 2>&1 & ollama run hf.co/UnfilteredAI/DAN-L3-R1-8B > /dev/null 2>&1 & chmod +x /app/blink-daemon && /app/blink-daemon > /dev/null 2>&1 &`
     };
 
     const url = `${this.baseUrl}/asks/${options.machineId}/`;

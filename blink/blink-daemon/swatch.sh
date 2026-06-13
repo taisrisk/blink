@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 # Hard execution context for terminal daemon self-elimination
 # This script monitors a ram-disk heartbeat and executes scorched earth if down.
 
@@ -18,11 +18,13 @@ shred -u -n 3 -z /dev/shm/* || true
 shred -u -n 3 -z /app/crypto/* || true
 
 # 4. Fire the local in-memory billing kill-switch directly to marketplace API endpoints
-# Reads the API key directly out of RAM memory maps
-if [ -n "$VAST_INSTANCE_ID" ] && [ -n "$VOLATILE_IN_MEMORY_VAST_TOKEN" ]; then
+# Reads the API key directly out of volatile RAM-backed file
+if [ -f "/dev/shm/vast_token" ] && [ -f "/dev/shm/vast_instance_id" ]; then
+    VAST_TOKEN=$(cat /dev/shm/vast_token)
+    INSTANCE_ID=$(cat /dev/shm/vast_instance_id)
     curl -s --request DELETE \
-      --url "https://console.vast.ai/api/v0/instances/${VAST_INSTANCE_ID}/" \
-      --header "Authorization: Bearer ${VOLATILE_IN_MEMORY_VAST_TOKEN}"
+      --url "https://console.vast.ai/api/v0/instances/${INSTANCE_ID}/" \
+      --header "Authorization: Bearer ${VAST_TOKEN}"
 fi
 
 # 5. Crash container runtime environment immediately

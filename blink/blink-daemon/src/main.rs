@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+use std::fs;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use rand_core::{OsRng, RngCore};
@@ -60,6 +61,12 @@ struct Phase3Payload {
     context: String,
     prompt: String,
     mode: String,
+}
+
+#[derive(Deserialize)]
+struct CredentialPayload {
+    vast_token: String,
+    vast_instance_id: String,
 }
 
 struct AppState {
@@ -176,6 +183,35 @@ async fn handle_request(
                 Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid payload schema")).unwrap())
             };
 
+            // Phase 4: Handle Teardown Command
+            if envelope.msg_type == "TEARDOWN" {
+                let _ = std::process::Command::new("sh")
+                    .arg("/app/swatch.sh")
+                    .spawn();
+
+                let mut response = Response::new(Body::from("Teardown Initiated"));
+                response.headers_mut().insert(hyper::header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+                return Ok(response);
+            }
+
+            // Phase 4: Handle Encrypted Credential Injection
+            if envelope.msg_type == "CREDENTIAL_INJECTION" {
+                let creds: CredentialPayload = match serde_json::from_str(&envelope.payload) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid credentials payload")).unwrap())
+                };
+
+                // Write API tokens securely strictly to RAM mapped /dev/shm
+                if !creds.vast_token.is_empty() {
+                    let _ = fs::write("/dev/shm/vast_token", creds.vast_token);
+                    let _ = fs::write("/dev/shm/vast_instance_id", creds.vast_instance_id);
+                }
+
+                let mut response = Response::new(Body::from("Credentials securely injected to RAM"));
+                response.headers_mut().insert(hyper::header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+                return Ok(response);
+            }
+
             if envelope.msg_type != "PROMPT_EXECUTION" {
                 return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Unknown msg_type")).unwrap());
             }
@@ -216,10 +252,9 @@ async fn handle_request(
                     }
                 };
 
-                let ollama_model = "hf.co/UnfilteredAI/DAN-L3-R1-8B"; // Phase 3 requested model
-                let embed_model = "nomic-embed-text"; // Light local embedding
+                let ollama_model = "hf.co/UnfilteredAI/DAN-L3-R1-8B";
+                let embed_model = "nomic-embed-text";
 
-                // Phase 3 Orchestration Router
                 let compiled_prompt = if phase3_payload.mode == "multi-agent" {
                      send_msg("{\"status\": \"[Orchestrator] Executing parallel Persona paths...\"}");
                      format!("System: You are an orchestrator managing multiple personas. Synthesize a unified answer. Context: {}. User Request: {}", phase3_payload.context, phase3_payload.prompt)
@@ -228,7 +263,6 @@ async fn handle_request(
                      format!("Context: {}. User Request: {}", phase3_payload.context, phase3_payload.prompt)
                 };
 
-                // 1. Call local Ollama for text response
                 let ollama_payload = serde_json::json!({
                     "model": ollama_model,
                     "prompt": compiled_prompt,
@@ -257,7 +291,6 @@ async fn handle_request(
 
                 send_msg("{\"status\": \"Extracting metadata...\"}");
 
-                // 2. Extract Graph (Entity-Relationship)
                 let graph_prompt = format!("Extract Subject, Predicate, Object from the following text and return as JSON: {}", response_text);
                 let graph_payload = serde_json::json!({
                     "model": ollama_model,
@@ -281,7 +314,6 @@ async fn handle_request(
                      Err(_) => "{\"graph\": {\"Subject\": \"Daemon\", \"Predicate\": \"running\", \"Object\": \"MockMode\"}}".to_string()
                 };
 
-                // 3. Extract Vector Embeddings
                 let embed_payload = serde_json::json!({
                     "model": embed_model,
                     "prompt": response_text
@@ -337,7 +369,6 @@ async fn handle_request(
     }
 }
 
-// Phase 3 heartbeat monitor loop for Scorched Earth execution
 async fn run_heartbeat_monitor(state: Arc<Mutex<AppState>>) {
     let mut interval = tokio::time::interval(std::time::Duration::from_secs(10));
     loop {
@@ -356,7 +387,7 @@ async fn run_heartbeat_monitor(state: Arc<Mutex<AppState>>) {
 
             // Execute swatch.sh
             let _ = std::process::Command::new("sh")
-                .arg("/app/blink/blink-daemon/swatch.sh")
+                .arg("/app/swatch.sh")
                 .spawn();
 
             break;

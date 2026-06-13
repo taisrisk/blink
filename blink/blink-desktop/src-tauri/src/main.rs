@@ -13,6 +13,7 @@ use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use chacha20poly1305::aead::{Aead, KeyInit};
 use std::sync::Mutex;
 use tauri::{State, AppHandle, Manager, Emitter};
+use futures_util::stream::StreamExt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 struct AppState {
@@ -87,7 +88,7 @@ fn init_db(app: AppHandle, key_hex: String, state: State<'_, AppState>) -> Resul
 }
 
 #[tauri::command]
-async fn execute_handshake(ip: String, state: State<'_, AppState>) -> Result<String, String> {
+async fn execute_handshake(ip: String, vast_token: String, vast_instance_id: String, state: State<'_, AppState>) -> Result<String, String> {
     let secret = EphemeralSecret::random_from_rng(OsRng);
     let public_key = PublicKey::from(&secret);
 
@@ -120,7 +121,35 @@ async fn execute_handshake(ip: String, state: State<'_, AppState>) -> Result<Str
         let cipher = ChaCha20Poly1305::new(&okm.into());
         *state.symmetric_cipher.lock().unwrap() = Some(cipher);
 
-        Ok(format!("Connected securely via E2EE Tunnel"))
+        // Phase 4: Securely inject credentials over newly established E2EE stream
+        let cred_payload = serde_json::json!({
+            "type": "CREDENTIAL_INJECTION",
+            "session_id": "session-1",
+            "payload": serde_json::json!({
+                "vast_token": vast_token,
+                "vast_instance_id": vast_instance_id
+            }).to_string()
+        }).to_string();
+
+        let (nonce_b64, ciphertext_b64) = {
+            let guard = state.symmetric_cipher.lock().unwrap();
+            let current_cipher = guard.as_ref().unwrap();
+            let mut nonce_arr = [0u8; 12];
+            OsRng.fill_bytes(&mut nonce_arr);
+            let nonce = Nonce::from(nonce_arr);
+            let encrypted = current_cipher.encrypt(&nonce, cred_payload.as_bytes()).map_err(|e| e.to_string())?;
+            (STANDARD.encode(&nonce_arr), STANDARD.encode(&encrypted))
+        };
+
+        let cred_req = PromptRequest {
+            nonce: nonce_b64,
+            ciphertext: ciphertext_b64
+        };
+
+        let stream_url = format!("http://{}:3000/stream", ip);
+        client.post(&stream_url).json(&cred_req).send().await.map_err(|e| e.to_string())?;
+
+        Ok(format!("Connected securely via E2EE Tunnel. Credentials injected to RAM."))
     } else {
         Err(format!("Handshake failed with status: {}", res.status()))
     }
@@ -190,6 +219,36 @@ async fn send_prompt_stream(app: AppHandle, ip: String, prompt: String, state: S
     }
 
     app.emit("stream_event", "STREAM_DONE").unwrap();
+    Ok(())
+}
+
+#[tauri::command]
+async fn send_teardown(ip: String, state: State<'_, AppState>) -> Result<(), String> {
+    let payload = serde_json::json!({
+        "type": "TEARDOWN",
+        "session_id": "session-1",
+        "payload": ""
+    }).to_string();
+
+    let (nonce_b64, ciphertext_b64) = {
+        let guard = state.symmetric_cipher.lock().unwrap();
+        let cipher = guard.as_ref().ok_or("No cipher available.")?;
+        let mut nonce_arr = [0u8; 12];
+        OsRng.fill_bytes(&mut nonce_arr);
+        let nonce = Nonce::from(nonce_arr);
+        let encrypted = cipher.encrypt(&nonce, payload.as_bytes()).map_err(|e| e.to_string())?;
+        (STANDARD.encode(&nonce_arr), STANDARD.encode(&encrypted))
+    };
+
+    let req = PromptRequest { nonce: nonce_b64, ciphertext: ciphertext_b64 };
+    let client = reqwest::Client::new();
+    let url = format!("http://{}:3000/stream", ip);
+    let _res = client.post(&url)
+        .json(&req)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+
     Ok(())
 }
 
@@ -293,7 +352,7 @@ fn reset_afk_timer(state: State<'_, AppState>) {
 }
 
 fn main() {
-    let mut builder = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(AppState {
             db_conn: Mutex::new(None),
             symmetric_cipher: Mutex::new(None),
@@ -309,7 +368,8 @@ fn main() {
             send_prompt_stream,
             save_rag_data,
             start_afk_monitor,
-            reset_afk_timer
+            reset_afk_timer,
+            send_teardown
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
