@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { VastAiProvider } from "./services/provider/VastAiProvider";
@@ -22,6 +22,17 @@ async function safeInvoke<T>(cmd: string, args?: any): Promise<T> {
         return "Browser Simulation Success" as any;
     }
 }
+
+// ⚡ Bolt: Memoized chat message component to prevent O(n) re-renders
+// When the user types in the prompt input, only the input re-renders, not the entire chat history.
+const ChatMessage = React.memo(({ role, text }: { role: string; text: string }) => {
+  const className = role === 'user' ? 'bg-[#111111] text-[#FFFFFF] ml-8 border border-[#333333]' :
+                    role === 'daemon_stream' ? 'bg-[#000000] text-[#fffdc7]/50 mr-8 border border-[#222222] animate-pulse' :
+                    'bg-[#000000] text-[#fffdc7] mr-8 border border-[#222222]';
+  return (
+    <div className={`text-xs font-mono p-3 rounded-lg ${className}`}>{text}</div>
+  );
+});
 
 function App() {
   const [token, setToken] = useState("");
@@ -368,9 +379,7 @@ function App() {
                 </div>
                 <div className="flex-1 overflow-y-auto mb-4 space-y-3 pr-2 scrollbar-thin">
                     {chatLog.map((c, i) => (
-                        <div key={i} className={`text-xs font-mono p-3 rounded-lg ${c.role === 'user' ? 'bg-[#111111] text-[#FFFFFF] ml-8 border border-[#333333]' : c.role === 'daemon_stream' ? 'bg-[#000000] text-[#fffdc7]/50 mr-8 border border-[#222222] animate-pulse' : 'bg-[#000000] text-[#fffdc7] mr-8 border border-[#222222]'}`}>
-                            {c.text}
-                        </div>
+                        <ChatMessage key={i} role={c.role} text={c.text} />
                     ))}
                     {msg && <div className="text-[10px] text-gray-500 font-mono animate-pulse text-center">{msg}</div>}
                 </div>
