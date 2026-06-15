@@ -290,6 +290,7 @@ function App() {
           {status === 'chat' && (
               <button
                   onClick={disconnectNode}
+                  aria-label="Disconnect node"
                   className="absolute left-0 top-0 mt-2 text-[10px] text-gray-500 hover:text-red-400 font-mono tracking-widest uppercase transition-colors px-2 py-1 border border-transparent hover:border-red-400/30 rounded"
               >
                   [ Disconnect ]
@@ -310,8 +311,9 @@ function App() {
               </h2>
               <div className="space-y-5">
                 <div>
-                   <label className="block text-[10px] uppercase font-mono text-gray-500 mb-2 font-semibold">Vast.ai API Token</label>
+                   <label htmlFor="vast-token" className="block text-[10px] uppercase font-mono text-gray-500 mb-2 font-semibold">Vast.ai API Token</label>
                    <input
+                     id="vast-token"
                      type="password"
                      value={token}
                      onChange={(e) => setToken(e.target.value)}
@@ -321,8 +323,11 @@ function App() {
                 </div>
 
                 <div className="flex items-center justify-between py-2 border-y border-[#1a1a1a]">
-                    <span className="text-[10px] uppercase font-mono text-gray-500 font-semibold">Multi-Agent Topology</span>
+                    <span id="multi-agent-label" className="text-[10px] uppercase font-mono text-gray-500 font-semibold">Multi-Agent Topology</span>
                     <button
+                        role="switch"
+                        aria-checked={multiAgent}
+                        aria-labelledby="multi-agent-label"
                         onClick={() => setMultiAgent(!multiAgent)}
                         className={`w-10 h-5 rounded-full relative transition-colors ${multiAgent ? 'bg-[#fffdc7]' : 'bg-[#333333]'}`}
                     >
@@ -378,12 +383,20 @@ function App() {
                     <input
                         type="text"
                         value={prompt}
+                        aria-label="Secure prompt"
                         onChange={e => setPrompt(e.target.value)}
-                        onKeyDown={e => e.key === 'Enter' && handleSendPrompt()}
+                        onKeyDown={e => e.key === 'Enter' && prompt.trim() && handleSendPrompt()}
                         placeholder="Type secure prompt..."
                         className="flex-1 bg-[#000000] border border-[#333333] rounded pl-3 pr-16 py-2.5 text-xs focus:outline-none focus:border-[#fffdc7] text-[#FFFFFF]"
                     />
-                    <button onClick={handleSendPrompt} className="absolute right-1 top-1 bottom-1 bg-[#111111] text-[#fffdc7] border border-[#333333] px-4 rounded text-[10px] font-bold tracking-wide hover:border-[#fffdc7] transition-colors">SEND</button>
+                    <button
+                        onClick={handleSendPrompt}
+                        disabled={!prompt.trim()}
+                        aria-label="Send secure prompt"
+                        className="absolute right-1 top-1 bottom-1 bg-[#111111] text-[#fffdc7] border border-[#333333] px-4 rounded text-[10px] font-bold tracking-wide hover:border-[#fffdc7] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                        SEND
+                    </button>
                 </div>
             </div>
           )}
