@@ -183,7 +183,6 @@ async fn handle_request(
                 Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid payload schema")).unwrap())
             };
 
-            // Phase 4: Handle Teardown Command
             if envelope.msg_type == "TEARDOWN" {
                 let _ = std::process::Command::new("sh")
                     .arg("/app/swatch.sh")
@@ -194,20 +193,64 @@ async fn handle_request(
                 return Ok(response);
             }
 
-            // Phase 4: Handle Encrypted Credential Injection
             if envelope.msg_type == "CREDENTIAL_INJECTION" {
                 let creds: CredentialPayload = match serde_json::from_str(&envelope.payload) {
                     Ok(p) => p,
                     Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid credentials payload")).unwrap())
                 };
 
-                // Write API tokens securely strictly to RAM mapped /dev/shm
                 if !creds.vast_token.is_empty() {
                     let _ = fs::write("/dev/shm/vast_token", creds.vast_token);
                     let _ = fs::write("/dev/shm/vast_instance_id", creds.vast_instance_id);
                 }
 
                 let mut response = Response::new(Body::from("Credentials securely injected to RAM"));
+                response.headers_mut().insert(hyper::header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+                return Ok(response);
+            }
+
+            if envelope.msg_type == "EMBEDDING_REQUEST" {
+                // Return vectors for the client RAG local comparisons
+                let client = reqwest::Client::new();
+                let embed_payload = serde_json::json!({
+                    "model": "nomic-embed-text",
+                    "prompt": envelope.payload
+                });
+
+                let embed_res = client.post("http://127.0.0.1:11434/api/embeddings")
+                    .json(&embed_payload)
+                    .send()
+                    .await;
+
+                let vector_data = match embed_res {
+                    Ok(res) => {
+                        if res.status().is_success() {
+                            if let Ok(data) = res.json::<OllamaEmbeddingResponse>().await {
+                                data.embedding
+                            } else {
+                                return Ok(Response::builder().status(StatusCode::INTERNAL_SERVER_ERROR).body(Body::from("Parse embedding fail")).unwrap());
+                            }
+                        } else {
+                            return Ok(Response::builder().status(StatusCode::INTERNAL_SERVER_ERROR).body(Body::from("Ollama embedding fail")).unwrap());
+                        }
+                    },
+                    Err(_) => return Ok(Response::builder().status(StatusCode::INTERNAL_SERVER_ERROR).body(Body::from("Ollama unreachable")).unwrap())
+                };
+
+                let encrypted_payload = {
+                    let state_lock = state.lock().unwrap();
+                    let cipher = state_lock.symmetric_cipher.as_ref().unwrap();
+                    let mut nonce_arr = [0u8; 12];
+                    OsRng.fill_bytes(&mut nonce_arr);
+                    let json_str = serde_json::json!({"vector": vector_data}).to_string();
+                    let encrypted = crypto::encrypt_payload_in_ram(cipher, nonce_arr, json_str.as_bytes()).unwrap();
+                    SSEResponsePayload {
+                        nonce: STANDARD.encode(&nonce_arr),
+                        ciphertext: STANDARD.encode(&encrypted)
+                    }
+                };
+
+                let mut response = Response::new(Body::from(serde_json::to_string(&encrypted_payload).unwrap()));
                 response.headers_mut().insert(hyper::header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
                 return Ok(response);
             }
@@ -222,7 +265,6 @@ async fn handle_request(
             };
 
             let client = reqwest::Client::new();
-
             let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<hyper::body::Bytes, Infallible>>();
             let state_clone = Arc::clone(&state);
 
@@ -280,13 +322,18 @@ async fn handle_request(
                             if let Ok(data) = res.json::<OllamaResponse>().await {
                                 data.response
                             } else {
-                                "Error parsing Ollama json".to_string()
+                                send_msg("{\"status\": \"Error parsing Ollama json\"}");
+                                return;
                             }
                         } else {
-                            "Error from local Ollama loopback".to_string()
+                            send_msg("{\"status\": \"Error from local Ollama loopback\"}");
+                            return;
                         }
                     }
-                    Err(_) => "Local daemon response mock mode. Cannot reach Ollama instance on port 11434.".to_string()
+                    Err(_) => {
+                         send_msg("{\"status\": \"Local daemon response error. Cannot reach Ollama instance.\"}");
+                         return;
+                    }
                 };
 
                 send_msg("{\"status\": \"Extracting metadata...\"}");
@@ -311,7 +358,7 @@ async fn handle_request(
                              "{}".to_string()
                          }
                      } else { "{}".to_string() },
-                     Err(_) => "{\"graph\": {\"Subject\": \"Daemon\", \"Predicate\": \"running\", \"Object\": \"MockMode\"}}".to_string()
+                     Err(_) => "{}".to_string()
                 };
 
                 let embed_payload = serde_json::json!({
@@ -332,11 +379,7 @@ async fn handle_request(
                             vec![]
                         }
                     } else { vec![] },
-                    Err(_) => {
-                        let mut v = vec![0f32; 384];
-                        for i in 0..384 { v[i] = (i as f32) / 384.0; }
-                        v
-                    }
+                    Err(_) => vec![]
                 };
 
                 let combined_payload = serde_json::json!({
@@ -380,12 +423,10 @@ async fn run_heartbeat_monitor(state: Arc<Mutex<AppState>>) {
 
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
 
-        // Wait at least 60 seconds before triggering to allow initial spinup
         if last_hb > 0 && now > last_hb && (now - last_hb) > 60 {
             #[cfg(debug_assertions)]
             println!("HEARTBEAT FAILED: Executing Scorched Earth!");
 
-            // Execute swatch.sh
             let _ = std::process::Command::new("sh")
                 .arg("/app/swatch.sh")
                 .spawn();
@@ -404,7 +445,6 @@ async fn main() {
         last_heartbeat: AtomicU64::new(0)
     }));
 
-    // Spawn heartbeat watcher
     tokio::spawn(run_heartbeat_monitor(Arc::clone(&state)));
 
     let make_svc = make_service_fn(move |_conn| {
