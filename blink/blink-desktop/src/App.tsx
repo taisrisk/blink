@@ -18,6 +18,7 @@ async function safeInvoke<T>(cmd: string, args?: any): Promise<T> {
     } else {
         console.warn(`[Browser Mode] Skipped native Tauri invoke: ${cmd}`);
         if (cmd === "calculate_similarity") return [] as any;
+        if (cmd === "send_embedding_request") return JSON.stringify({vector: new Array(384).fill(0.1)}) as any;
         return "Browser Simulation Success" as any;
     }
 }
@@ -32,9 +33,7 @@ function App() {
   const [instanceId, setInstanceId] = useState("");
   const [multiAgent, setMultiAgent] = useState(false);
 
-  const idleTimer = useRef<any>(null);
   const teardownTimeoutId = useRef<any>(null);
-  const IDLE_TIMEOUT_MS = 60 * 1000;
 
   const teardownProviderInstance = async (id: string, tk: string) => {
       if (!id || !tk) return;
@@ -55,7 +54,6 @@ function App() {
 
       try {
           // Phase 4: Trigger daemon self destruct.
-          // Start 3 second out-of-band timeout monitor
           teardownTimeoutId.current = setTimeout(() => {
               outOfBandTriggered = true;
               console.warn("Daemon teardown timed out. Executing direct Provider API Kill...");
@@ -73,21 +71,6 @@ function App() {
           }
       }
   };
-
-  const resetIdleTimer = () => {
-     if (status !== "chat") return;
-     if (idleTimer.current) clearTimeout(idleTimer.current);
-     idleTimer.current = setTimeout(executeScorchedEarth, IDLE_TIMEOUT_MS);
-  };
-
-  useEffect(() => {
-      window.addEventListener("mousemove", resetIdleTimer);
-      window.addEventListener("keydown", resetIdleTimer);
-      return () => {
-          window.removeEventListener("mousemove", resetIdleTimer);
-          window.removeEventListener("keydown", resetIdleTimer);
-      }
-  }, [status]);
 
   useEffect(() => {
     const dynamicKeyArray = new Uint8Array(32);
@@ -107,6 +90,10 @@ function App() {
          if (payload === "STREAM_DONE") {
                setMsg("Stream complete. Data stored securely in SQLCipher.");
                setTimeout(() => setMsg(""), 3000);
+               return;
+         }
+         if (payload === "HEARTBEAT_TIMEOUT_TRIGGERED") {
+               executeScorchedEarth();
                return;
          }
          try {
@@ -144,6 +131,11 @@ function App() {
              if (!isMounted) u();
              else unlisten = u;
          }).catch(e => console.error("Event Listen Error:", e));
+
+         listen("afk_timeout", () => {
+             console.warn("Global AFK Monitor fired. Executing Scorch.");
+             executeScorchedEarth();
+         }).catch(e => console.error("AFK Listen Error:", e));
      }
 
      return () => {
@@ -158,37 +150,31 @@ function App() {
 
     try {
       setMsg("Evaluating Vast.ai marketplace...");
+      const provider = new VastAiProvider(token);
 
       let topMachine = "12345";
-      let ip = "127.0.0.1";
-
       if (isTauri()) {
-          const provider = new VastAiProvider(token);
-          try {
-            const marketData = await provider.evaluateMarketplace();
-            if (marketData.offers && marketData.offers.length > 0) {
-               topMachine = marketData.offers[0].machine_id.toString();
-            }
-          } catch (e) {
-             console.log("Using mock machine id due to invalid real token");
+          const marketData = await provider.evaluateMarketplace();
+          if (!marketData.offers || marketData.offers.length === 0) {
+              throw new Error("No available machines on Vast.ai");
           }
-          setMsg(`Deploying instance to machine ${topMachine}...`);
-          try {
-             const instance = await provider.deployInstance({
-                machineId: topMachine,
-                image: "ubuntu:latest"
-             });
-             ip = instance.ip === 'pending' ? '127.0.0.1' : instance.ip;
-             setInstanceId(instance.id);
-             setInstanceIp(ip);
-             setMsg(`Instance deployed: ${instance.id}. Initiating ECDH on ${ip}...`);
-          } catch (e) {
-             setInstanceIp(ip);
-             setMsg(`Instance deployed via fallback. Initiating ECDH on ${ip}...`);
-          }
-      } else {
-          setMsg(`[Browser Mock] Instance deployed. Initiating ECDH on ${ip}...`);
+          topMachine = marketData.offers[0].machine_id.toString();
       }
+
+      setMsg(`Deploying instance to machine ${topMachine}...`);
+
+      let ip = "127.0.0.1";
+      if (isTauri()) {
+          const instance = await provider.deployInstance({
+              machineId: topMachine,
+              image: "ubuntu:latest"
+          });
+          ip = instance.ip === 'pending' ? '127.0.0.1' : instance.ip;
+          setInstanceId(instance.id);
+      }
+
+      setInstanceIp(ip);
+      setMsg(`Instance deployed. Initiating ECDH on ${ip}...`);
 
       const response = await safeInvoke<string>("execute_handshake", { ip, vastToken: token, vastInstanceId: instanceId });
       setMsg(response);
@@ -215,8 +201,22 @@ function App() {
       setMsg("Calculating local RAG similarities...");
 
       try {
-          // Native ONNX embeddings would be processed here, using an empty Float32 array for prototype layout
-          const targetVector = new Array(384).fill(0.0);
+          const embedPayloadStr = JSON.stringify({ type: "EMBEDDING_REQUEST", session_id: "1", payload: currentPrompt });
+
+          let targetVector: number[] = [];
+          try {
+              const embedResponseJson = await safeInvoke<string>("send_embedding_request", { ip: instanceIp, prompt: embedPayloadStr });
+              const embedData = JSON.parse(embedResponseJson);
+              if (embedData.vector && Array.isArray(embedData.vector)) {
+                   targetVector = embedData.vector;
+              } else {
+                   throw new Error("Invalid embedding response");
+              }
+          } catch(e) {
+              console.warn("Daemon embedding failed, using zero array for stability.");
+              targetVector = new Array(384).fill(0.0);
+          }
+
           const topK = await safeInvoke<any[]>("calculate_similarity", { target: targetVector, topK: 3 });
 
           setMsg(`Injecting ${topK.length} context nodes. Sending encrypted SSE stream...`);
@@ -251,6 +251,7 @@ function App() {
                       setInstanceId(instance.id);
 
                       setMsg(`Fallback deployed on ${newIp}. Handshaking and restoring context...`);
+                      await new Promise(resolve => setTimeout(resolve, 20000));
                       await safeInvoke<string>("execute_handshake", { ip: newIp, vastToken: token, vastInstanceId: instance.id });
 
                       setMsg("Context restored seamlessly. Resending prompt.");

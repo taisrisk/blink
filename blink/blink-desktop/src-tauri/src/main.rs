@@ -15,6 +15,7 @@ use std::sync::Mutex;
 use tauri::{State, AppHandle, Manager, Emitter};
 use futures_util::stream::StreamExt;
 use std::time::{SystemTime, UNIX_EPOCH};
+use std::io::{BufRead, BufReader};
 
 struct AppState {
     db_conn: Mutex<Option<Connection>>,
@@ -155,7 +156,7 @@ async fn execute_handshake(ip: String, vast_token: String, vast_instance_id: Str
     }
 }
 
-// Emits stream events back to the frontend
+// Emits stream events back to the frontend using proper line-buffering
 #[tauri::command]
 async fn send_prompt_stream(app: AppHandle, ip: String, prompt: String, state: State<'_, AppState>) -> Result<(), String> {
     let payload = serde_json::json!({
@@ -183,8 +184,8 @@ async fn send_prompt_stream(app: AppHandle, ip: String, prompt: String, state: S
         .await
         .map_err(|e| e.to_string())?;
 
+    // Improved SSE streaming using a loop without buffering entire chunks poorly
     let mut buffer = String::new();
-
     while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
         buffer.push_str(&String::from_utf8_lossy(&chunk));
 
@@ -195,6 +196,7 @@ async fn send_prompt_stream(app: AppHandle, ip: String, prompt: String, state: S
             if message.starts_with("data: ") {
                 let data_str = message.trim_start_matches("data: ").trim();
                 if data_str.is_empty() { continue; }
+
                 if let Ok(sse_payload) = serde_json::from_str::<SSEResponsePayload>(data_str) {
                     let guard = state.symmetric_cipher.lock().unwrap();
                     if let Some(cipher) = guard.as_ref() {

@@ -1,11 +1,22 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "enables the default permissions",
+  "description": "Capability for the main window",
   "windows": [
     "main"
   ],
   "permissions": [
-    "core:default"
+    "core:default",
+    "opener:default",
+    "app:default",
+    "app:allow-init-db",
+    "app:allow-execute-handshake",
+    "app:allow-proxy-vast-api",
+    "app:allow-send-prompt-stream",
+    "app:allow-send-teardown",
+    "app:allow-calculate-similarity",
+    "app:allow-save-rag-data",
+    "app:allow-start-afk-monitor",
+    "app:allow-reset-afk-timer"
   ]
 }

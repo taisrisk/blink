@@ -1,7 +1,14 @@
-# Tauri + React + Typescript
+# blink-desktop
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
+The Tauri + React client for the `blink` zero-knowledge inference mesh.
 
-## Recommended IDE Setup
+## Development
 
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+```bash
+npm install
+npm run dev # Note: The webview requires Tauri IPC to function. Use `npm run tauri dev`.
+npm run tauri dev
+```
+
+## Security Note
+This client handles your local SQLCipher database and generates dynamic session keys. Do not expose your Vast.ai API tokens in environment variables or hardcode them into the UI.
