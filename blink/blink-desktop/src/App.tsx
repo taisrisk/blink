@@ -34,6 +34,19 @@ const ChatMessage = React.memo(({ role, text }: { role: string; text: string }) 
   );
 });
 
+// ⚡ Bolt: Memoized ChatList component to prevent O(n) element creation on every keystroke
+// By isolating the list rendering, typing in the prompt input will not trigger a re-render of the entire chat history.
+const ChatList = React.memo(({ chatLog, msg }: { chatLog: {role: string, text: string}[], msg: string }) => {
+    return (
+        <div className="flex-1 overflow-y-auto mb-4 space-y-3 pr-2 scrollbar-thin">
+            {chatLog.map((c, i) => (
+                <ChatMessage key={i} role={c.role} text={c.text} />
+            ))}
+            {msg && <div className="text-[10px] text-gray-500 font-mono animate-pulse text-center">{msg}</div>}
+        </div>
+    );
+});
+
 function App() {
   const [token, setToken] = useState("");
   const [status, setStatus] = useState<"idle" | "initializing" | "connected" | "chat">("idle");
@@ -115,8 +128,7 @@ function App() {
                   setChatLog(prev => {
                      const copy = [...prev];
                      if (copy.length > 0 && copy[copy.length - 1].role === "daemon_stream") {
-                         copy[copy.length - 1].text = parsed.response;
-                         copy[copy.length - 1].role = "daemon";
+                         copy[copy.length - 1] = { ...copy[copy.length - 1], text: parsed.response, role: "daemon" };
                      } else {
                          copy.push({role: "daemon", text: parsed.response});
                      }
@@ -382,12 +394,7 @@ function App() {
                     <span className="text-xs font-mono text-green-500">E2EE ACTIVE</span>
                     <span className="text-[10px] font-mono text-gray-500">{multiAgent ? "MoE ROUTER" : "DAN-L3-R1-8B"}</span>
                 </div>
-                <div className="flex-1 overflow-y-auto mb-4 space-y-3 pr-2 scrollbar-thin">
-                    {chatLog.map((c, i) => (
-                        <ChatMessage key={i} role={c.role} text={c.text} />
-                    ))}
-                    {msg && <div className="text-[10px] text-gray-500 font-mono animate-pulse text-center">{msg}</div>}
-                </div>
+                <ChatList chatLog={chatLog} msg={msg} />
                 <div className="flex gap-2 relative">
                     <input
                         type="text"
