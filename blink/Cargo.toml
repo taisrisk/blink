@@ -1,0 +1,17 @@
+[workspace]
+members = [
+    "services/daemon",
+    "services/marketplace-manager",
+    "services/orchestrator",
+    "services/relay",
+    "services/node-agent",
+    "packages/crypto/rust"
+]
+resolver = "2"
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["full"] }
+hyper = { version = "0.14", features = ["full"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+reqwest = { version = "0.11", features = ["json"] }

@@ -1,0 +1,8 @@
+{
+  "name": "blink-monorepo",
+  "private": true,
+  "scripts": {
+    "build": "pnpm -r build",
+    "dev": "pnpm -F @blink/desktop dev"
+  }
+}
