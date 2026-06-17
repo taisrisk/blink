@@ -73,6 +73,7 @@ struct AppState {
     crypto: Option<CryptoState>,
     symmetric_cipher: Option<chacha20poly1305::ChaCha20Poly1305>,
     last_heartbeat: AtomicU64,
+    http_client: reqwest::Client,
 }
 
 async fn handle_request(
@@ -211,7 +212,11 @@ async fn handle_request(
 
             if envelope.msg_type == "EMBEDDING_REQUEST" {
                 // Return vectors for the client RAG local comparisons
-                let client = reqwest::Client::new();
+                // ⚡ Bolt: Clone the shared client to utilize HTTP connection pooling and avoid connection setup latency
+                let client = {
+                    let st = state.lock().unwrap();
+                    st.http_client.clone()
+                };
                 let embed_payload = serde_json::json!({
                     "model": "nomic-embed-text",
                     "prompt": envelope.payload
@@ -264,7 +269,11 @@ async fn handle_request(
                 Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid internal payload schema")).unwrap())
             };
 
-            let client = reqwest::Client::new();
+            // ⚡ Bolt: Clone the shared client to utilize HTTP connection pooling and avoid connection setup latency
+            let client = {
+                let st = state.lock().unwrap();
+                st.http_client.clone()
+            };
             let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<hyper::body::Bytes, Infallible>>();
             let state_clone = Arc::clone(&state);
 
@@ -345,10 +354,22 @@ async fn handle_request(
                     "stream": false,
                     "format": "json"
                 });
-                let graph_res = client.post("http://127.0.0.1:11434/api/generate")
+
+                let embed_payload = serde_json::json!({
+                    "model": embed_model,
+                    "prompt": response_text
+                });
+
+                let graph_future = client.post("http://127.0.0.1:11434/api/generate")
                     .json(&graph_payload)
-                    .send()
-                    .await;
+                    .send();
+
+                let embed_future = client.post("http://127.0.0.1:11434/api/embeddings")
+                    .json(&embed_payload)
+                    .send();
+
+                // ⚡ Bolt: Execute independent Ollama API calls concurrently to drastically reduce inference latency
+                let (graph_res, embed_res) = tokio::join!(graph_future, embed_future);
 
                 let graph_data = match graph_res {
                      Ok(res) => if res.status().is_success() {
@@ -360,16 +381,6 @@ async fn handle_request(
                      } else { "{}".to_string() },
                      Err(_) => "{}".to_string()
                 };
-
-                let embed_payload = serde_json::json!({
-                    "model": embed_model,
-                    "prompt": response_text
-                });
-
-                let embed_res = client.post("http://127.0.0.1:11434/api/embeddings")
-                    .json(&embed_payload)
-                    .send()
-                    .await;
 
                 let vector_data = match embed_res {
                     Ok(res) => if res.status().is_success() {
@@ -439,10 +450,15 @@ async fn run_heartbeat_monitor(state: Arc<Mutex<AppState>>) {
 #[tokio::main]
 async fn main() {
     let addr = SocketAddr::from(([0, 0, 0, 0], 3000));
+    let client = reqwest::Client::builder()
+        .build()
+        .unwrap();
+
     let state = Arc::new(Mutex::new(AppState {
         crypto: None,
         symmetric_cipher: None,
-        last_heartbeat: AtomicU64::new(0)
+        last_heartbeat: AtomicU64::new(0),
+        http_client: client,
     }));
 
     tokio::spawn(run_heartbeat_monitor(Arc::clone(&state)));

@@ -1,3 +1,6 @@
 ## 2024-05-18 - Missing memoization for ChatMessage rendering
 **Learning:** `App.tsx` directly renders a list of chat messages inside the `chatLog.map` loop. Since `chatLog` can grow dynamically, every keypress in the `prompt` input or any other state change in `App.tsx` will cause all chat messages to unnecessarily re-render, creating a performance bottleneck for long chat histories.
 **Action:** Extract the chat message rendering into a separate component wrapped with `React.memo` to ensure individual messages only re-render if their props change, protecting them from unrelated state updates in the parent component.
+## 2024-05-18 - Missing connection pooling and concurrent HTTP execution
+**Learning:** Initializing `reqwest::Client` repeatedly for each API call within a request handler breaks HTTP keep-alive connection pooling, causing severe latency degradation due to connection setup overhead. Also, independent network requests (e.g. graph extraction and embedding generation) executed sequentially instead of concurrently block the event loop and add to overall latency.
+**Action:** Initialize `reqwest::Client` once, store it in the shared application state (`AppState`), and clone it (which uses `Arc` internally and is cheap) across requests. Use `tokio::join!` to execute independent futures concurrently, overlapping network I/O and processing times.
