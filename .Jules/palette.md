@@ -1,3 +1,6 @@
 ## 2024-06-15 - Tauri Mock Context Limitations
 **Learning:** When developing locally in the browser (without Tauri native APIs via `npm run tauri dev`), the application cannot advance past the "idle" connection phase because the Vast provider relies on mocked `safeInvoke` calls that don't replicate the actual state required to reach the "chat" view.
 **Action:** When performing Playwright UI testing/verification on the browser dev server (`localhost:1420`), only test components visible in the initial "idle" state (like the Vast API input and Multi-Agent switch). Do not attempt to script journeys into the chat view unless testing inside the native Tauri window.
+## 2024-08-01 - Focus Visible Styles for Custom Buttons
+**Learning:** Adding custom keyboard navigation using `focus-visible` classes requires offsetting the ring using `focus-visible:ring-offset-[#050505]` in this specific app because the container background color is not pure black (`#050505`).
+**Action:** When adding focus states in blink-desktop, match the `ring-offset` color to the specific container background (e.g. `#050505`) rather than leaving the default white, to maintain the dark aesthetic while ensuring strong contrast.
