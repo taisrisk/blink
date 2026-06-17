@@ -3,29 +3,226 @@ use hyper::{Body, Request, Response, Server, Method, StatusCode};
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use serde::{Deserialize, Serialize};
+use reqwest::Client;
 
 #[derive(Deserialize)]
 pub struct ProvisionRequest {
-    pub provider: String,
-    pub gpu_type: String,
+    pub api_token: String,
+    pub image: String,
+    pub disk_space: f64,
+}
+
+#[derive(Deserialize)]
+pub struct DestroyRequest {
+    pub api_token: String,
+    pub instance_id: u64,
 }
 
 #[derive(Serialize)]
-struct ProvisionResponse {
+struct StatusResponse {
     status: String,
-    node_id: String,
-    ip_address: String,
+    instance_id: Option<u64>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct VastOffersResponse {
+    offers: Vec<VastOffer>,
+}
+
+#[derive(Deserialize, Clone)]
+struct VastOffer {
+    id: u64,
+    #[allow(dead_code)]
+    machine_id: u64,
+    dph_total: f64,
+    #[allow(dead_code)]
+    gpu_name: String,
+    #[allow(dead_code)]
+    num_gpus: u32,
+    rentable: bool,
+}
+
+#[derive(Serialize)]
+struct VastCreateInstanceRequest {
+    client_id: String,
+    image: String,
+    args: Vec<String>,
+    env: std::collections::HashMap<String, String>,
+    disk: f64,
+    runtype: String,
+}
+
+#[derive(Deserialize)]
+struct VastCreateInstanceResponse {
+    success: bool,
+    new_contract: Option<u64>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct VastDestroyInstanceResponse {
+    success: bool,
+    error: Option<String>,
 }
 
 async fn handle_request(req: Request<Body>) -> Result<Response<Body>, Infallible> {
     match (req.method(), req.uri().path()) {
         (&Method::POST, "/provision") => {
-            let res = ProvisionResponse {
-                status: "provisioning".to_string(),
-                node_id: "node_123".to_string(),
-                ip_address: "1.2.3.4".to_string(),
+            let body_bytes = match hyper::body::to_bytes(req.into_body()).await {
+                Ok(b) => b,
+                Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid body")).unwrap()),
             };
-            Ok(Response::new(Body::from(serde_json::to_string(&res).unwrap())))
+
+            let prov_req: ProvisionRequest = match serde_json::from_slice(&body_bytes) {
+                Ok(r) => r,
+                Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid JSON")).unwrap()),
+            };
+
+            let client = Client::new();
+
+            let search_url = "https://console.vast.ai/api/v0/bundles/";
+            let query = "{\"gpu_name\": {\"eq\": \"RTX 3090\"}, \"rentable\": {\"eq\": true}}";
+
+            let search_res = client.get(search_url)
+                .query(&[("q", query)])
+                .send()
+                .await;
+
+            let offers_resp: VastOffersResponse = match search_res {
+                Ok(r) => match r.json().await {
+                    Ok(j) => j,
+                    Err(e) => return Ok(Response::builder().status(500).body(Body::from(format!("Failed to parse offers: {}", e))).unwrap())
+                },
+                Err(e) => return Ok(Response::builder().status(500).body(Body::from(format!("Failed to search vast.ai: {}", e))).unwrap())
+            };
+
+            let best_offer = offers_resp.offers.into_iter()
+                .filter(|o| o.rentable)
+                .min_by(|a, b| a.dph_total.partial_cmp(&b.dph_total).unwrap_or(std::cmp::Ordering::Equal));
+
+            match best_offer {
+                Some(offer) => {
+                    let create_url = format!("https://console.vast.ai/api/v0/asks/{}/", offer.id);
+                    let create_payload = VastCreateInstanceRequest {
+                        client_id: "me".to_string(),
+                        image: prov_req.image,
+                        args: vec![],
+                        env: std::collections::HashMap::new(),
+                        disk: prov_req.disk_space,
+                        runtype: "ssh".to_string(),
+                    };
+
+                    let create_res = client.put(&create_url)
+                        .header("Authorization", format!("Bearer {}", prov_req.api_token))
+                        .json(&create_payload)
+                        .send()
+                        .await;
+
+                    match create_res {
+                        Ok(r) => {
+                            let resp_text = r.text().await.unwrap_or_default();
+                            if let Ok(create_resp) = serde_json::from_str::<VastCreateInstanceResponse>(&resp_text) {
+                                if create_resp.success {
+                                    let res = StatusResponse {
+                                        status: "success".to_string(),
+                                        instance_id: create_resp.new_contract,
+                                        error: None,
+                                    };
+                                    Ok(Response::new(Body::from(serde_json::to_string(&res).unwrap())))
+                                } else {
+                                    let res = StatusResponse {
+                                        status: "error".to_string(),
+                                        instance_id: None,
+                                        error: create_resp.error,
+                                    };
+                                    Ok(Response::new(Body::from(serde_json::to_string(&res).unwrap())))
+                                }
+                            } else {
+                                let res = StatusResponse {
+                                    status: "error".to_string(),
+                                    instance_id: None,
+                                    error: Some("Invalid response from Vast".to_string()),
+                                };
+                                Ok(Response::new(Body::from(serde_json::to_string(&res).unwrap())))
+                            }
+                        },
+                        Err(e) => {
+                            let res = StatusResponse {
+                                status: "error".to_string(),
+                                instance_id: None,
+                                error: Some(format!("Request failed: {}", e)),
+                            };
+                            Ok(Response::new(Body::from(serde_json::to_string(&res).unwrap())))
+                        }
+                    }
+                },
+                None => {
+                    let res = StatusResponse {
+                        status: "error".to_string(),
+                        instance_id: None,
+                        error: Some("No suitable offers found".to_string()),
+                    };
+                    Ok(Response::new(Body::from(serde_json::to_string(&res).unwrap())))
+                }
+            }
+        },
+        (&Method::POST, "/destroy") => {
+            let body_bytes = match hyper::body::to_bytes(req.into_body()).await {
+                Ok(b) => b,
+                Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid body")).unwrap()),
+            };
+
+            let destroy_req: DestroyRequest = match serde_json::from_slice(&body_bytes) {
+                Ok(r) => r,
+                Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid JSON")).unwrap()),
+            };
+
+            let client = Client::new();
+            let destroy_url = format!("https://console.vast.ai/api/v0/instances/{}/", destroy_req.instance_id);
+
+            let destroy_res = client.delete(&destroy_url)
+                .header("Authorization", format!("Bearer {}", destroy_req.api_token))
+                .send()
+                .await;
+
+            match destroy_res {
+                Ok(r) => {
+                    let resp_text = r.text().await.unwrap_or_default();
+                    if let Ok(vast_resp) = serde_json::from_str::<VastDestroyInstanceResponse>(&resp_text) {
+                        if vast_resp.success {
+                            let res = StatusResponse {
+                                status: "success".to_string(),
+                                instance_id: Some(destroy_req.instance_id),
+                                error: None,
+                            };
+                            Ok(Response::new(Body::from(serde_json::to_string(&res).unwrap())))
+                        } else {
+                            let res = StatusResponse {
+                                status: "error".to_string(),
+                                instance_id: None,
+                                error: vast_resp.error,
+                            };
+                            Ok(Response::new(Body::from(serde_json::to_string(&res).unwrap())))
+                        }
+                    } else {
+                        let res = StatusResponse {
+                            status: "error".to_string(),
+                            instance_id: None,
+                            error: Some("Invalid response from Vast".to_string()),
+                        };
+                        Ok(Response::new(Body::from(serde_json::to_string(&res).unwrap())))
+                    }
+                },
+                Err(e) => {
+                    let res = StatusResponse {
+                        status: "error".to_string(),
+                        instance_id: None,
+                        error: Some(format!("Request failed: {}", e)),
+                    };
+                    Ok(Response::new(Body::from(serde_json::to_string(&res).unwrap())))
+                }
+            }
         },
         _ => {
             let mut not_found = Response::default();
