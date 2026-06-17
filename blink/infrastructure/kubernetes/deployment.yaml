@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: marketplace-manager
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: marketplace-manager
+  template:
+    metadata:
+      labels:
+        app: marketplace-manager
+    spec:
+      containers:
+      - name: marketplace-manager
+        image: blink/marketplace-manager:latest
+        ports:
+        - containerPort: 8080
