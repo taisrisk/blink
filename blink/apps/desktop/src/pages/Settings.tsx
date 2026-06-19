@@ -1,7 +1,9 @@
+import { useState } from 'react';
 import { useAppStore } from '../store/useAppStore';
 
 export default function Settings() {
     const { apiKey, setApiKey } = useAppStore();
+    const [confirmPurge, setConfirmPurge] = useState(false);
 
     return (
         <div className="p-8 text-white h-full bg-[#0a0a0a]">
@@ -13,10 +15,11 @@ export default function Settings() {
 
                     <div className="space-y-4">
                         <div>
-                            <label className="block text-sm font-medium text-gray-400 mb-2">
+                            <label htmlFor="vast-api-key" className="block text-sm font-medium text-gray-400 mb-2">
                                 Vast.ai API Key
                             </label>
                             <input
+                                id="vast-api-key"
                                 type="password"
                                 value={apiKey}
                                 onChange={(e) => setApiKey(e.target.value)}
@@ -32,9 +35,34 @@ export default function Settings() {
 
                 <section className="bg-[#151515] p-6 rounded-xl border border-[#2a2a2a]">
                     <h2 className="text-xl font-bold mb-4 text-red-500">Danger Zone</h2>
-                    <button className="bg-red-500/10 text-red-500 border border-red-500/20 px-4 py-2 rounded-lg hover:bg-red-500/20 transition-colors">
-                        Purge Local RAG Database
-                    </button>
+                    <div className="flex items-center gap-4">
+                        {!confirmPurge ? (
+                            <button
+                                onClick={() => setConfirmPurge(true)}
+                                className="bg-red-500/10 text-red-500 border border-red-500/20 px-4 py-2 rounded-lg hover:bg-red-500/20 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                            >
+                                Purge Local RAG Database
+                            </button>
+                        ) : (
+                            <>
+                                <button
+                                    onClick={() => {
+                                        // TODO: Actual DB purge logic here
+                                        setConfirmPurge(false);
+                                    }}
+                                    className="bg-red-500 text-white border border-red-500 px-4 py-2 rounded-lg hover:bg-red-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#151515]"
+                                >
+                                    Are you sure? Click to confirm
+                                </button>
+                                <button
+                                    onClick={() => setConfirmPurge(false)}
+                                    className="text-gray-400 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white rounded px-2"
+                                >
+                                    Cancel
+                                </button>
+                            </>
+                        )}
+                    </div>
                 </section>
             </div>
         </div>
