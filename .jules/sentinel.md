@@ -1,4 +1,4 @@
-## 2025-06-15 - [SSRF in Native Tauri Backend proxy commands]
-**Vulnerability:** A native Tauri proxy command (`proxy_vast_api` in `main.rs`) designed to bypass CORS restrictions blindly accepted and fetched any arbitrary URL passed from the frontend without sanitization or validation. This allowed the frontend to force the backend to perform GET/POST/PUT/DELETE requests to arbitrary endpoints.
-**Learning:** Native cross-origin proxy utilities must strictly lock down permissible destinations via hardcoded URL prefix allow-lists, otherwise they act as a trivial SSRF vector.
-**Prevention:** Hardcode or tightly validate base API URLs within the native backend code before making the outbound HTTP request. Do not trust URLs constructed entirely by the frontend client.
+## 2025-02-27 - URL Validation with reqwest::Url
+**Vulnerability:** Weak URL validation relying on string prefix matching (`url.starts_with()`), which is generally fragile and an anti-pattern.
+**Learning:** Even though the original code happened to be secure because it included trailing slashes, string-based URL validation is prone to errors. An attacker could potentially find bypasses using obfuscated characters, URL encoding, or user-info segments (`@`).
+**Prevention:** Always use a robust, standardized URL parser like `reqwest::Url::parse` to extract and validate the `host_str()` and `scheme()` explicitly. Avoid relying on simple string matching operations for sensitive URL routing or proxying.
