@@ -256,8 +256,15 @@ async fn send_teardown(ip: String, state: State<'_, AppState>) -> Result<(), Str
 
 #[tauri::command]
 async fn proxy_vast_api(url: String, method: String, token: String, body: Option<String>) -> Result<String, String> {
-    if !url.starts_with("https://console.vast.ai/") && !url.starts_with("https://api.runpod.io/") {
-        return Err("SSRF Security Violation: Untrusted external URL provided to internal proxy helper".to_string());
+    let parsed_url = reqwest::Url::parse(&url).map_err(|_| "SSRF Security Violation: Invalid URL format".to_string())?;
+
+    if parsed_url.scheme() != "https" {
+        return Err("SSRF Security Violation: Only HTTPS scheme is allowed".to_string());
+    }
+
+    let host = parsed_url.host_str().unwrap_or("");
+    if host != "console.vast.ai" && host != "api.runpod.io" {
+        return Err("SSRF Security Violation: Untrusted external host provided to internal proxy helper".to_string());
     }
 
     let client = reqwest::Client::new();
