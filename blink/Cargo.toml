@@ -5,7 +5,8 @@ members = [
     "services/orchestrator",
     "services/relay",
     "services/node-agent",
-    "packages/crypto/rust"
+    "packages/crypto/rust",
+    "apps/desktop/src-tauri"
 ]
 resolver = "2"
 
