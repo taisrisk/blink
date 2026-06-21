@@ -302,7 +302,7 @@ function App() {
               <button
                   onClick={disconnectNode}
                   aria-label="Disconnect node"
-                  className="absolute left-0 top-0 mt-2 text-[10px] text-gray-500 hover:text-red-400 font-mono tracking-widest uppercase transition-colors px-2 py-1 border border-transparent hover:border-red-400/30 rounded"
+                  className="absolute left-0 top-0 mt-2 text-[10px] text-gray-500 hover:text-red-400 font-mono tracking-widest uppercase transition-colors px-2 py-1 border border-transparent hover:border-red-400/30 rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#fffdc7] focus-visible:ring-offset-1 focus-visible:ring-offset-[#000000]"
               >
                   [ Disconnect ]
               </button>
@@ -340,7 +340,7 @@ function App() {
                         aria-checked={multiAgent}
                         aria-labelledby="multi-agent-label"
                         onClick={() => setMultiAgent(!multiAgent)}
-                        className={`w-10 h-5 rounded-full relative transition-colors ${multiAgent ? 'bg-[#fffdc7]' : 'bg-[#333333]'}`}
+                        className={`w-10 h-5 rounded-full relative transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#fffdc7] focus-visible:ring-offset-1 focus-visible:ring-offset-[#000000] ${multiAgent ? 'bg-[#fffdc7]' : 'bg-[#333333]'}`}
                     >
                         <span className={`absolute top-1 left-1 w-3 h-3 bg-black rounded-full transition-transform ${multiAgent ? 'translate-x-5' : ''}`}></span>
                     </button>
@@ -349,7 +349,7 @@ function App() {
                 <button
                   onClick={handleInitialize}
                   disabled={!token}
-                  className="w-full bg-[#111111] border border-[#333333] hover:border-[#fffdc7] text-[#fffdc7] disabled:opacity-30 disabled:cursor-not-allowed transition-all py-3 rounded text-sm font-medium tracking-wide"
+                  className="w-full bg-[#111111] border border-[#333333] hover:border-[#fffdc7] text-[#fffdc7] disabled:opacity-30 disabled:cursor-not-allowed transition-all py-3 rounded text-sm font-medium tracking-wide focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#fffdc7] focus-visible:ring-offset-1 focus-visible:ring-offset-[#000000]"
                 >
                   Deploy Ephemeral Node
                 </button>
@@ -402,7 +402,7 @@ function App() {
                         onClick={handleSendPrompt}
                         disabled={!prompt.trim()}
                         aria-label="Send secure prompt"
-                        className="absolute right-1 top-1 bottom-1 bg-[#111111] text-[#fffdc7] border border-[#333333] px-4 rounded text-[10px] font-bold tracking-wide hover:border-[#fffdc7] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="absolute right-1 top-1 bottom-1 bg-[#111111] text-[#fffdc7] border border-[#333333] px-4 rounded text-[10px] font-bold tracking-wide hover:border-[#fffdc7] transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#fffdc7] focus-visible:ring-offset-1 focus-visible:ring-offset-[#000000]"
                     >
                         SEND
                     </button>
