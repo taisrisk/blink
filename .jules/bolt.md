@@ -1,3 +1,6 @@
 ## 2024-05-18 - Missing memoization for ChatMessage rendering
 **Learning:** `App.tsx` directly renders a list of chat messages inside the `chatLog.map` loop. Since `chatLog` can grow dynamically, every keypress in the `prompt` input or any other state change in `App.tsx` will cause all chat messages to unnecessarily re-render, creating a performance bottleneck for long chat histories.
 **Action:** Extract the chat message rendering into a separate component wrapped with `React.memo` to ensure individual messages only re-render if their props change, protecting them from unrelated state updates in the parent component.
+## 2026-06-24 - Missing reqwest::Client connection pooling in Marketplace Manager
+**Learning:** The `marketplace-manager` service was instantiating a new `reqwest::Client` on every incoming API request (`/provision`, `/destroy`). Since `reqwest::Client` manages its own internal connection pool, creating a new instance per request bypasses this completely, causing significant performance overhead from repeated TCP and TLS handshakes to the `vast.ai` APIs on every call.
+**Action:** Move the `reqwest::Client` initialization into `main()`, cloning it to share across all requests handled by `make_service_fn` and `service_fn`. The `Client` is backed by an `Arc` internally, so cloning it is cheap and correctly shares the underlying connection pool.
