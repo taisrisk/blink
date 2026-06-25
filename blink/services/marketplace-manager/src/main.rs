@@ -66,7 +66,11 @@ struct VastDestroyInstanceResponse {
     error: Option<String>,
 }
 
-async fn handle_request(req: Request<Body>) -> Result<Response<Body>, Infallible> {
+// ⚡ Bolt: connection pooling optimization
+// The shared reqwest::Client is initialized once in `main()` and passed in here via cloning.
+// Impact: Prevents initializing a full TLS context and TCP connection per request to the Vast APIs.
+// Measurement: Reduces end-to-end API latency for marketplace calls and decreases overall CPU overhead.
+async fn handle_request(req: Request<Body>, client: Client) -> Result<Response<Body>, Infallible> {
     match (req.method(), req.uri().path()) {
         (&Method::POST, "/provision") => {
             let body_bytes = match hyper::body::to_bytes(req.into_body()).await {
@@ -78,8 +82,6 @@ async fn handle_request(req: Request<Body>) -> Result<Response<Body>, Infallible
                 Ok(r) => r,
                 Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid JSON")).unwrap()),
             };
-
-            let client = Client::new();
 
             let search_url = "https://console.vast.ai/api/v0/bundles/";
             let query = "{\"gpu_name\": {\"eq\": \"RTX 3090\"}, \"rentable\": {\"eq\": true}}";
@@ -178,7 +180,6 @@ async fn handle_request(req: Request<Body>) -> Result<Response<Body>, Infallible
                 Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid JSON")).unwrap()),
             };
 
-            let client = Client::new();
             let destroy_url = format!("https://console.vast.ai/api/v0/instances/{}/", destroy_req.instance_id);
 
             let destroy_res = client.delete(&destroy_url)
@@ -235,8 +236,14 @@ async fn handle_request(req: Request<Body>) -> Result<Response<Body>, Infallible
 #[tokio::main]
 async fn main() {
     let addr = SocketAddr::from(([0, 0, 0, 0], 8080));
-    let make_svc = make_service_fn(|_conn| async {
-        Ok::<_, Infallible>(service_fn(handle_request))
+    let client = Client::new();
+    let make_svc = make_service_fn(move |_conn| {
+        let client_clone = client.clone();
+        async move {
+            Ok::<_, Infallible>(service_fn(move |req| {
+                handle_request(req, client_clone.clone())
+            }))
+        }
     });
 
     let server = Server::bind(&addr).serve(make_svc);
