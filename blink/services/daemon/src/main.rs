@@ -73,6 +73,7 @@ struct AppState {
     crypto: Option<CryptoState>,
     symmetric_cipher: Option<chacha20poly1305::ChaCha20Poly1305>,
     last_heartbeat: AtomicU64,
+    http_client: reqwest::Client,
 }
 
 async fn handle_request(
@@ -211,7 +212,15 @@ async fn handle_request(
 
             if envelope.msg_type == "EMBEDDING_REQUEST" {
                 // Return vectors for the client RAG local comparisons
-                let client = reqwest::Client::new();
+
+                // ⚡ Bolt: connection pooling optimization
+                // Cloning the shared reqwest::Client instead of creating a new one per request.
+                // Impact: Reuses existing TCP/TLS connections to the Ollama loopback.
+                // Reduces per-request overhead (connection setup latency) to ~0ms.
+                let client = {
+                    let state_lock = state.lock().unwrap();
+                    state_lock.http_client.clone()
+                };
                 let embed_payload = serde_json::json!({
                     "model": "nomic-embed-text",
                     "prompt": envelope.payload
@@ -264,7 +273,14 @@ async fn handle_request(
                 Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid internal payload schema")).unwrap())
             };
 
-            let client = reqwest::Client::new();
+            // ⚡ Bolt: connection pooling optimization
+            // Cloning the shared reqwest::Client instead of creating a new one per request.
+            // Impact: Reuses existing TCP/TLS connections to the Ollama loopback.
+            // Avoids expensive socket creation and tear down on every LLM generation prompt.
+            let client = {
+                let state_lock = state.lock().unwrap();
+                state_lock.http_client.clone()
+            };
             let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<hyper::body::Bytes, Infallible>>();
             let state_clone = Arc::clone(&state);
 
@@ -442,7 +458,8 @@ async fn main() {
     let state = Arc::new(Mutex::new(AppState {
         crypto: None,
         symmetric_cipher: None,
-        last_heartbeat: AtomicU64::new(0)
+        last_heartbeat: AtomicU64::new(0),
+        http_client: reqwest::Client::new(),
     }));
 
     tokio::spawn(run_heartbeat_monitor(Arc::clone(&state)));
