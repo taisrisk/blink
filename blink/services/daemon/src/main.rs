@@ -77,7 +77,8 @@ struct AppState {
 
 async fn handle_request(
     req: Request<Body>,
-    state: Arc<Mutex<AppState>>
+    state: Arc<Mutex<AppState>>,
+    client: reqwest::Client
 ) -> Result<Response<Body>, Infallible> {
 
     // Update heartbeat on every request
@@ -211,7 +212,6 @@ async fn handle_request(
 
             if envelope.msg_type == "EMBEDDING_REQUEST" {
                 // Return vectors for the client RAG local comparisons
-                let client = reqwest::Client::new();
                 let embed_payload = serde_json::json!({
                     "model": "nomic-embed-text",
                     "prompt": envelope.payload
@@ -264,7 +264,6 @@ async fn handle_request(
                 Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid internal payload schema")).unwrap())
             };
 
-            let client = reqwest::Client::new();
             let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<hyper::body::Bytes, Infallible>>();
             let state_clone = Arc::clone(&state);
 
@@ -447,11 +446,14 @@ async fn main() {
 
     tokio::spawn(run_heartbeat_monitor(Arc::clone(&state)));
 
+    let client = reqwest::Client::new();
+
     let make_svc = make_service_fn(move |_conn| {
         let state = Arc::clone(&state);
+        let client = client.clone();
         async move {
             Ok::<_, Infallible>(service_fn(move |req| {
-                handle_request(req, Arc::clone(&state))
+                handle_request(req, Arc::clone(&state), client.clone())
             }))
         }
     });
