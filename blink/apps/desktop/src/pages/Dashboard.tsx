@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useAppStore } from '../store/useAppStore';
 
 export default function Dashboard() {
@@ -9,8 +10,14 @@ export default function Dashboard() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {nodes.length === 0 ? (
-                    <div className="col-span-full text-gray-500 text-center py-20 border border-dashed border-[#333] rounded-xl bg-[#111]">
-                        No active nodes in your mesh. Deploy from the Marketplace.
+                    <div className="col-span-full flex flex-col items-center justify-center py-20 border border-dashed border-[#333] rounded-xl bg-[#111] space-y-4">
+                        <p className="text-gray-400">No active nodes in your mesh.</p>
+                        <Link
+                            to="/marketplace"
+                            className="bg-[#fffdc7] text-black px-6 py-2 rounded-lg font-bold hover:bg-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                        >
+                            Deploy from Marketplace
+                        </Link>
                     </div>
                 ) : (
                     nodes.map(node => (
