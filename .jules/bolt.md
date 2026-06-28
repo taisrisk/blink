@@ -1,3 +1,6 @@
 ## 2024-05-18 - Missing memoization for ChatMessage rendering
 **Learning:** `App.tsx` directly renders a list of chat messages inside the `chatLog.map` loop. Since `chatLog` can grow dynamically, every keypress in the `prompt` input or any other state change in `App.tsx` will cause all chat messages to unnecessarily re-render, creating a performance bottleneck for long chat histories.
 **Action:** Extract the chat message rendering into a separate component wrapped with `React.memo` to ensure individual messages only re-render if their props change, protecting them from unrelated state updates in the parent component.
+## 2024-05-18 - Missing connection pooling in Rust backend services
+**Learning:** Instantiating `reqwest::Client::new()` on every incoming request in Rust backend services (`marketplace-manager`, `daemon`) incurs significant performance overhead due to repeated TCP connection setups and TLS handshakes, destroying connection pooling.
+**Action:** Extract `reqwest::Client` instantiation into the service's `main()` function, and share it across request handlers either directly or via an `Arc<Mutex<AppState>>` to ensure connection pooling is properly utilized across requests.

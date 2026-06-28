@@ -71,6 +71,7 @@ struct CredentialPayload {
 
 struct AppState {
     crypto: Option<CryptoState>,
+    client: reqwest::Client,
     symmetric_cipher: Option<chacha20poly1305::ChaCha20Poly1305>,
     last_heartbeat: AtomicU64,
 }
@@ -211,7 +212,10 @@ async fn handle_request(
 
             if envelope.msg_type == "EMBEDDING_REQUEST" {
                 // Return vectors for the client RAG local comparisons
-                let client = reqwest::Client::new();
+                let client = {
+                    let state_lock = state.lock().unwrap();
+                    state_lock.client.clone()
+                };
                 let embed_payload = serde_json::json!({
                     "model": "nomic-embed-text",
                     "prompt": envelope.payload
@@ -264,7 +268,10 @@ async fn handle_request(
                 Err(_) => return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(Body::from("Invalid internal payload schema")).unwrap())
             };
 
-            let client = reqwest::Client::new();
+            let client = {
+                let state_lock = state.lock().unwrap();
+                state_lock.client.clone()
+            };
             let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<hyper::body::Bytes, Infallible>>();
             let state_clone = Arc::clone(&state);
 
@@ -441,6 +448,7 @@ async fn main() {
     let addr = SocketAddr::from(([0, 0, 0, 0], 3000));
     let state = Arc::new(Mutex::new(AppState {
         crypto: None,
+        client: reqwest::Client::new(),
         symmetric_cipher: None,
         last_heartbeat: AtomicU64::new(0)
     }));
