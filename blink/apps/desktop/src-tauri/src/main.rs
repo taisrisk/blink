@@ -256,7 +256,17 @@ async fn send_teardown(ip: String, state: State<'_, AppState>) -> Result<(), Str
 
 #[tauri::command]
 async fn proxy_vast_api(url: String, method: String, token: String, body: Option<String>) -> Result<String, String> {
-    if !url.starts_with("https://console.vast.ai/") && !url.starts_with("https://api.runpod.io/") {
+    // SECURITY: Prevent Server-Side Request Forgery (SSRF) bypasses.
+    // Use strict URL parsing to verify the exact scheme and host,
+    // avoiding prefix checks which could be bypassed (e.g., https://console.vast.ai.evil.com/).
+    let parsed_url = reqwest::Url::parse(&url).map_err(|_| "Invalid URL format".to_string())?;
+
+    if parsed_url.scheme() != "https" {
+        return Err("SSRF Security Violation: HTTPS is strictly required".to_string());
+    }
+
+    let host = parsed_url.host_str().unwrap_or("");
+    if host != "console.vast.ai" && host != "api.runpod.io" {
         return Err("SSRF Security Violation: Untrusted external URL provided to internal proxy helper".to_string());
     }
 
