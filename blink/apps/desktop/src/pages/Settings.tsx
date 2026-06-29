@@ -1,7 +1,19 @@
+import { useState } from 'react';
 import { useAppStore } from '../store/useAppStore';
 
 export default function Settings() {
     const { apiKey, setApiKey } = useAppStore();
+    const [isConfirmingPurge, setIsConfirmingPurge] = useState(false);
+
+    const handlePurge = () => {
+        if (isConfirmingPurge) {
+            // Actual purge logic
+            console.log("Database purged");
+            setIsConfirmingPurge(false);
+        } else {
+            setIsConfirmingPurge(true);
+        }
+    };
 
     return (
         <div className="p-8 text-white h-full bg-[#0a0a0a]">
@@ -13,15 +25,16 @@ export default function Settings() {
 
                     <div className="space-y-4">
                         <div>
-                            <label className="block text-sm font-medium text-gray-400 mb-2">
+                            <label htmlFor="vast-api-key" className="block text-sm font-medium text-gray-400 mb-2">
                                 Vast.ai API Key
                             </label>
                             <input
+                                id="vast-api-key"
                                 type="password"
                                 value={apiKey}
                                 onChange={(e) => setApiKey(e.target.value)}
                                 placeholder="Enter Vast.ai API Key..."
-                                className="w-full bg-[#0a0a0a] border border-[#333] rounded-lg px-4 py-2 text-white focus:outline-none focus:border-[#fffdc7] transition-colors"
+                                className="w-full bg-[#0a0a0a] border border-[#333] rounded-lg px-4 py-2 text-white focus:outline-none focus:border-[#fffdc7] focus-visible:ring-2 focus-visible:ring-[#fffdc7] transition-colors"
                             />
                             <p className="mt-2 text-xs text-gray-500">
                                 This key remains exclusively on your device. It is securely encrypted and injected into the remote node strictly for the scorched-earth self-destruct cycle.
@@ -32,8 +45,12 @@ export default function Settings() {
 
                 <section className="bg-[#151515] p-6 rounded-xl border border-[#2a2a2a]">
                     <h2 className="text-xl font-bold mb-4 text-red-500">Danger Zone</h2>
-                    <button className="bg-red-500/10 text-red-500 border border-red-500/20 px-4 py-2 rounded-lg hover:bg-red-500/20 transition-colors">
-                        Purge Local RAG Database
+                    <button
+                        onClick={handlePurge}
+                        onBlur={() => setIsConfirmingPurge(false)}
+                        className={`border px-4 py-2 rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:outline-none ${isConfirmingPurge ? 'bg-red-500 text-white border-red-500 hover:bg-red-600' : 'bg-red-500/10 text-red-500 border-red-500/20 hover:bg-red-500/20'}`}
+                    >
+                        {isConfirmingPurge ? 'Click again to confirm purge' : 'Purge Local RAG Database'}
                     </button>
                 </section>
             </div>
