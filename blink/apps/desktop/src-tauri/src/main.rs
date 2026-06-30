@@ -21,6 +21,7 @@ struct AppState {
     db_conn: Mutex<Option<Connection>>,
     symmetric_cipher: Mutex<Option<ChaCha20Poly1305>>,
     afk_last_activity: Mutex<u64>,
+    http_client: reqwest::Client,
 }
 
 #[derive(Serialize)]
@@ -97,9 +98,8 @@ async fn execute_handshake(ip: String, vast_token: String, vast_instance_id: Str
         public_key: STANDARD.encode(public_key.as_bytes())
     };
 
-    let client = reqwest::Client::new();
     let url = format!("http://{}:3000/handshake", ip);
-    let res = client.post(&url)
+    let res = state.http_client.post(&url)
         .json(&req)
         .send()
         .await
@@ -148,7 +148,7 @@ async fn execute_handshake(ip: String, vast_token: String, vast_instance_id: Str
         };
 
         let stream_url = format!("http://{}:3000/stream", ip);
-        client.post(&stream_url).json(&cred_req).send().await.map_err(|e| e.to_string())?;
+        state.http_client.post(&stream_url).json(&cred_req).send().await.map_err(|e| e.to_string())?;
 
         Ok(format!("Connected securely via E2EE Tunnel. Credentials injected to RAM."))
     } else {
@@ -176,9 +176,8 @@ async fn send_prompt_stream(app: AppHandle, ip: String, prompt: String, state: S
     };
 
     let req = PromptRequest { nonce: nonce_b64, ciphertext: ciphertext_b64 };
-    let client = reqwest::Client::new();
     let url = format!("http://{}:3000/stream", ip);
-    let mut res = client.post(&url)
+    let mut res = state.http_client.post(&url)
         .json(&req)
         .send()
         .await
@@ -243,9 +242,8 @@ async fn send_teardown(ip: String, state: State<'_, AppState>) -> Result<(), Str
     };
 
     let req = PromptRequest { nonce: nonce_b64, ciphertext: ciphertext_b64 };
-    let client = reqwest::Client::new();
     let url = format!("http://{}:3000/stream", ip);
-    let _res = client.post(&url)
+    let _res = state.http_client.post(&url)
         .json(&req)
         .send()
         .await
@@ -255,17 +253,16 @@ async fn send_teardown(ip: String, state: State<'_, AppState>) -> Result<(), Str
 }
 
 #[tauri::command]
-async fn proxy_vast_api(url: String, method: String, token: String, body: Option<String>) -> Result<String, String> {
+async fn proxy_vast_api(url: String, method: String, token: String, body: Option<String>, state: State<'_, AppState>) -> Result<String, String> {
     if !url.starts_with("https://console.vast.ai/") && !url.starts_with("https://api.runpod.io/") {
         return Err("SSRF Security Violation: Untrusted external URL provided to internal proxy helper".to_string());
     }
 
-    let client = reqwest::Client::new();
     let mut builder = match method.as_str() {
-        "GET" => client.get(&url),
-        "POST" => client.post(&url),
-        "PUT" => client.put(&url),
-        "DELETE" => client.delete(&url),
+        "GET" => state.http_client.get(&url),
+        "POST" => state.http_client.post(&url),
+        "PUT" => state.http_client.put(&url),
+        "DELETE" => state.http_client.delete(&url),
         _ => return Err("Invalid method".to_string()),
     };
 
@@ -362,7 +359,8 @@ fn main() {
         .manage(AppState {
             db_conn: Mutex::new(None),
             symmetric_cipher: Mutex::new(None),
-            afk_last_activity: Mutex::new(0)
+            afk_last_activity: Mutex::new(0),
+            http_client: reqwest::Client::new(),
         });
 
     builder.plugin(tauri_plugin_opener::init())
