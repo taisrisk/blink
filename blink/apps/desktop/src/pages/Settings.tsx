@@ -13,10 +13,11 @@ export default function Settings() {
 
                     <div className="space-y-4">
                         <div>
-                            <label className="block text-sm font-medium text-gray-400 mb-2">
+                            <label htmlFor="vast-api-key" className="block text-sm font-medium text-gray-400 mb-2">
                                 Vast.ai API Key
                             </label>
                             <input
+                                id="vast-api-key"
                                 type="password"
                                 value={apiKey}
                                 onChange={(e) => setApiKey(e.target.value)}
