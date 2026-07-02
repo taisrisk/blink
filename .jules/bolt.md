@@ -1,3 +1,6 @@
 ## 2024-05-18 - Missing memoization for ChatMessage rendering
 **Learning:** `App.tsx` directly renders a list of chat messages inside the `chatLog.map` loop. Since `chatLog` can grow dynamically, every keypress in the `prompt` input or any other state change in `App.tsx` will cause all chat messages to unnecessarily re-render, creating a performance bottleneck for long chat histories.
 **Action:** Extract the chat message rendering into a separate component wrapped with `React.memo` to ensure individual messages only re-render if their props change, protecting them from unrelated state updates in the parent component.
+## 2024-05-18 - Zustand Destructuring Re-renders
+**Learning:** Destructuring the entire state object from `useAppStore()` (e.g., `const { apiKey } = useAppStore()`) in React components causes them to re-render whenever *any* property in the Zustand store changes, even if the component doesn't use that specific property. This is a common performance bottleneck in React applications using Zustand.
+**Action:** Always use atomic, individual selectors (e.g., `const apiKey = useAppStore(state => state.apiKey)`) to ensure components only subscribe to the specific state they need, preventing unnecessary re-renders.
