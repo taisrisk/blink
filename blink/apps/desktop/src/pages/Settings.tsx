@@ -1,7 +1,9 @@
 import { useAppStore } from '../store/useAppStore';
 
 export default function Settings() {
-    const { apiKey, setApiKey } = useAppStore();
+    // Use atomic selectors to prevent unnecessary re-renders when other store values (like nodes array) change
+    const apiKey = useAppStore(state => state.apiKey);
+    const setApiKey = useAppStore(state => state.setApiKey);
 
     return (
         <div className="p-8 text-white h-full bg-[#0a0a0a]">
