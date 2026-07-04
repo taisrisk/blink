@@ -3,7 +3,9 @@ import { useAppStore } from '../store/useAppStore';
 
 export default function Marketplace() {
     const [deploying, setDeploying] = useState(false);
-    const { addNode, apiKey } = useAppStore();
+    // ⚡ Bolt: Using atomic selectors prevents unnecessary component re-renders when unrelated store state changes
+    const addNode = useAppStore(state => state.addNode);
+    const apiKey = useAppStore(state => state.apiKey);
 
     const handleProvision = async () => {
         if (!apiKey) {
