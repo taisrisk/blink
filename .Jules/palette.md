@@ -1,3 +1,6 @@
 ## 2024-06-15 - Tauri Mock Context Limitations
 **Learning:** When developing locally in the browser (without Tauri native APIs via `npm run tauri dev`), the application cannot advance past the "idle" connection phase because the Vast provider relies on mocked `safeInvoke` calls that don't replicate the actual state required to reach the "chat" view.
 **Action:** When performing Playwright UI testing/verification on the browser dev server (`localhost:1420`), only test components visible in the initial "idle" state (like the Vast API input and Multi-Agent switch). Do not attempt to script journeys into the chat view unless testing inside the native Tauri window.
+## 2026-07-07 - Inline Destructive Action Confirmation
+**Learning:** The default 'Danger Zone' delete button lacked confirmation, risking accidental local database deletion. Relying on browser `alert()` breaks visual immersion. Reusing the destructive action button's space to show a contextual 'Cancel / Yes' confirmation preserves context while preventing accidents.
+**Action:** For all future destructive actions, implement an inline double-verification UI pattern rather than immediately executing or using native alerts. Ensure input fields consistently link `id` and `htmlFor`.
