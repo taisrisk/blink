@@ -1,3 +1,6 @@
 ## 2024-05-18 - Missing memoization for ChatMessage rendering
 **Learning:** `App.tsx` directly renders a list of chat messages inside the `chatLog.map` loop. Since `chatLog` can grow dynamically, every keypress in the `prompt` input or any other state change in `App.tsx` will cause all chat messages to unnecessarily re-render, creating a performance bottleneck for long chat histories.
 **Action:** Extract the chat message rendering into a separate component wrapped with `React.memo` to ensure individual messages only re-render if their props change, protecting them from unrelated state updates in the parent component.
+## 2024-05-19 - Connection pooling in hyper/reqwest handlers
+**Learning:** Found instances where Rust backend services (like `marketplace-manager`) initialized a new `reqwest::Client` per request. This bypasses connection pooling entirely, forcing costly TCP/TLS handshakes per outgoing API call, severely degrading performance under load.
+**Action:** Always instantiate `reqwest::Client::new()` once in the `main()` function and pass it down via clones (as `reqwest::Client` internally uses `Arc`) to request handlers leveraging Hyper's `make_service_fn` and `service_fn` closures.
