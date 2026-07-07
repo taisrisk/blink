@@ -2,3 +2,7 @@
 **Vulnerability:** A native Tauri proxy command (`proxy_vast_api` in `main.rs`) designed to bypass CORS restrictions blindly accepted and fetched any arbitrary URL passed from the frontend without sanitization or validation. This allowed the frontend to force the backend to perform GET/POST/PUT/DELETE requests to arbitrary endpoints.
 **Learning:** Native cross-origin proxy utilities must strictly lock down permissible destinations via hardcoded URL prefix allow-lists, otherwise they act as a trivial SSRF vector.
 **Prevention:** Hardcode or tightly validate base API URLs within the native backend code before making the outbound HTTP request. Do not trust URLs constructed entirely by the frontend client.
+## 2025-06-15 - [SSRF bypass via string prefix matching]
+**Vulnerability:** The native Tauri proxy command (`proxy_vast_api`) used brittle string prefix checks (`starts_with("https://console.vast.ai/")`) to validate URLs. While the trailing slash prevented basic `@` auth bypasses, this string-matching approach is fundamentally brittle and could potentially be bypassed depending on how the underlying HTTP client resolves URLs.
+**Learning:** String prefix checks for URL validation are inadequate for preventing SSRF, even with trailing slashes. The URL must be fully parsed to strictly validate the scheme and exact hostname.
+**Prevention:** Always use a robust URL parser (like `reqwest::Url::parse`) and explicitly verify the `scheme()` (e.g., strictly `https`) and exact `host_str()` instead of relying on string matching.
